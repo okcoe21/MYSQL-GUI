@@ -97,15 +97,9 @@ pub fn validate_column_length(len: &str) -> Result<String, String> {
     ))
 }
 
-/// Client-side UX safeguard to prompt the user for confirmation before executing
-/// potentially high-impact or destructive operations.
-///
-/// NOTE: This is purely a UX guard to prevent accidental data loss, NOT a security
-/// sandbox or access-control boundary. The SQL editor intentionally allows execution
-/// of arbitrary user SQL.
-pub fn is_destructive(query: &str) -> bool {
+/// Strips leading whitespace and SQL comments (`--`, `#`, `/* ... */`) from a query string.
+pub fn strip_leading_comments(query: &str) -> &str {
     let mut s = query;
-    // Strip leading whitespace and comments (-- line comments, # line comments, /* block comments */)
     loop {
         s = s.trim_start();
         if s.starts_with("--") {
@@ -113,7 +107,7 @@ pub fn is_destructive(query: &str) -> bool {
                 s = &s[idx + 1..];
                 continue;
             } else {
-                return false;
+                return "";
             }
         }
         if s.starts_with('#') {
@@ -121,7 +115,7 @@ pub fn is_destructive(query: &str) -> bool {
                 s = &s[idx + 1..];
                 continue;
             } else {
-                return false;
+                return "";
             }
         }
         if s.starts_with("/*") {
@@ -129,28 +123,83 @@ pub fn is_destructive(query: &str) -> bool {
                 s = &s[idx + 2..];
                 continue;
             } else {
-                return false;
+                return "";
             }
         }
         break;
     }
+    s
+}
 
-    // Extract the first word/keyword using word boundaries
-    let first_word: String = s.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
-    let first_upper = first_word.to_uppercase();
+/// Checks whether a single SQL statement contains a top-level `WHERE` keyword outside quoted strings.
+fn has_where_outside_quotes(stmt: &str) -> bool {
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut in_backtick = false;
+    let mut in_escape = false;
+    let mut token = String::new();
 
-    match first_upper.as_str() {
-        "DROP" | "TRUNCATE" | "DELETE" | "ALTER" | "GRANT" | "REVOKE" => true,
-        "UPDATE" => {
-            // Check if UPDATE statement has no WHERE clause
-            let upper = s.to_uppercase();
-            let has_where = upper
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .any(|token| token == "WHERE");
-            !has_where
+    for c in stmt.chars() {
+        if in_escape {
+            in_escape = false;
+            continue;
         }
-        _ => false,
+        if (in_single || in_double) && c == '\\' {
+            in_escape = true;
+            continue;
+        }
+        if c == '\'' && !in_double && !in_backtick {
+            in_single = !in_single;
+            token.clear();
+            continue;
+        }
+        if c == '"' && !in_single && !in_backtick {
+            in_double = !in_double;
+            token.clear();
+            continue;
+        }
+        if c == '`' && !in_single && !in_double {
+            in_backtick = !in_backtick;
+            token.clear();
+            continue;
+        }
+        if in_single || in_double || in_backtick {
+            continue;
+        }
+        if c.is_alphanumeric() || c == '_' {
+            token.push(c);
+        } else {
+            if token.eq_ignore_ascii_case("WHERE") {
+                return true;
+            }
+            token.clear();
+        }
     }
+    token.eq_ignore_ascii_case("WHERE")
+}
+
+/// Client-side UX safeguard to prompt the user for confirmation before executing
+/// potentially high-impact or destructive operations.
+///
+/// NOTE: This is purely a UX guard to prevent accidental data loss, NOT a security
+/// sandbox or access-control boundary. The SQL editor intentionally allows execution
+/// of arbitrary user SQL.
+pub fn is_destructive(query: &str) -> bool {
+    let stmts = crate::db::query::split_sql_statements(query);
+    if stmts.is_empty() {
+        return false;
+    }
+    stmts.iter().any(|stmt| {
+        let s = strip_leading_comments(stmt);
+        let first_word: String = s.chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+        let first_upper = first_word.to_uppercase();
+
+        match first_upper.as_str() {
+            "DROP" | "TRUNCATE" | "DELETE" | "ALTER" | "GRANT" | "REVOKE" => true,
+            "UPDATE" => !has_where_outside_quotes(s),
+            _ => false,
+        }
+    })
 }
 
 /// Whitelists the SQL sort direction, defaulting to "ASC" if not "DESC" (case-insensitive).
@@ -387,6 +436,15 @@ mod tests {
         assert!(is_destructive("UPDATE users SET active = 1"));
         assert!(!is_destructive("UPDATE users SET active = 1 WHERE id = 5"));
         assert!(!is_destructive("UPDATE users SET note = 'no where clause' WHERE user_id = 10"));
+        assert!(is_destructive("UPDATE users SET note = 'where are you'"));
+    }
+
+    #[test]
+    fn test_is_destructive_multi_statement() {
+        assert!(is_destructive("SELECT 1; DROP TABLE users;"));
+        assert!(is_destructive("SELECT 1; TRUNCATE TABLE logs;"));
+        assert!(is_destructive("/* ok */ SELECT 1; -- next\nDELETE FROM users;"));
+        assert!(!is_destructive("SELECT 1; SELECT 2;"));
     }
 
     #[test]

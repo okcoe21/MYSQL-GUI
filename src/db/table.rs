@@ -17,6 +17,21 @@ pub async fn list_tables(state: &AppState, db: &str) -> Result<Vec<String>, Stri
     Ok(list)
 }
 
+pub const VALID_COLUMN_TYPES: &[&str] = &[
+    "INT", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "DECIMAL", "FLOAT", "DOUBLE", "REAL", "BIT", "BOOLEAN", "SERIAL",
+    "DATE", "DATETIME", "TIMESTAMP", "TIME", "YEAR",
+    "CHAR", "VARCHAR", "TINYTEXT", "TEXT", "MEDIUMTEXT", "LONGTEXT", "BINARY", "VARBINARY", "TINYBLOB", "BLOB", "MEDIUMBLOB", "LONGBLOB", "ENUM", "SET", "JSON",
+];
+
+/// Validates a MySQL column data type against an explicit whitelist.
+pub fn validate_column_type(col_type: &str) -> Result<String, String> {
+    let t_upper = col_type.trim().to_uppercase();
+    if !VALID_COLUMN_TYPES.contains(&t_upper.as_str()) {
+        return Err(format!("Invalid data type: [{}]", col_type));
+    }
+    Ok(t_upper)
+}
+
 #[allow(dead_code)]
 pub async fn create_table(
     state: &AppState,
@@ -30,18 +45,9 @@ pub async fn create_table(
     let mut primary_keys = Vec::new();
     let mut col_defs = Vec::new();
     
-    let valid_types = [
-        "INT", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT", "DECIMAL", "FLOAT", "DOUBLE", "REAL", "BIT", "BOOLEAN", "SERIAL",
-        "DATE", "DATETIME", "TIMESTAMP", "TIME", "YEAR",
-        "CHAR", "VARCHAR", "TINYTEXT", "TEXT", "MEDIUMTEXT", "LONGTEXT", "BINARY", "VARBINARY", "TINYBLOB", "BLOB", "MEDIUMBLOB", "LONGBLOB", "ENUM", "SET", "JSON"
-    ];
-    
     for col in columns {
         let col_name = sanitize_identifier(&col.name)?;
-        let t_upper = col.r#type.to_uppercase();
-        if !valid_types.contains(&t_upper.as_str()) {
-            return Err(format!("Invalid data type: [{}]", col.r#type));
-        }
+        let t_upper = validate_column_type(&col.r#type)?;
         let length = if let Some(l) = col.length.as_deref().filter(|l| !l.trim().is_empty()) {
             let validated = validate_column_length(l)?;
             format!("({})", validated)
@@ -104,4 +110,19 @@ pub async fn get_structure(state: &AppState, db: &str, table: &str) -> Result<Ve
     }).collect();
     
     Ok(cols)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_validate_column_type() {
+        assert_eq!(validate_column_type("varchar").unwrap(), "VARCHAR");
+        assert_eq!(validate_column_type("  int  ").unwrap(), "INT");
+        assert_eq!(validate_column_type("JSON").unwrap(), "JSON");
+        assert!(validate_column_type("INT); DROP TABLE users; --").is_err());
+        assert!(validate_column_type("").is_err());
+        assert!(validate_column_type("UNKNOWNTYPE").is_err());
+    }
 }

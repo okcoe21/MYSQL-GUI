@@ -52,10 +52,20 @@ pub async fn get_database_stats(state: &AppState, db: &str) -> Result<Vec<DbStat
     .map_err(|e| e.to_string())?;
     
     let stats = rows.iter().map(|row| {
+        let row_count = row
+            .try_get::<u64, _>("rowCount")
+            .map(|v| v.min(i64::MAX as u64) as i64)
+            .or_else(|_| row.try_get::<i64, _>("rowCount"))
+            .unwrap_or(0);
+        let data_size = row
+            .try_get::<u64, _>("dataSize")
+            .map(|v| v.min(i64::MAX as u64) as i64)
+            .or_else(|_| row.try_get::<i64, _>("dataSize"))
+            .unwrap_or(0);
         DbStats {
             table_name: row.try_get("tableName").unwrap_or_default(),
-            row_count: row.try_get("rowCount").unwrap_or(0),
-            data_size: row.try_get("dataSize").unwrap_or(0),
+            row_count,
+            data_size,
             engine: row.try_get("engine").unwrap_or_default(),
             collation: row.try_get("collation").unwrap_or_default(),
         }

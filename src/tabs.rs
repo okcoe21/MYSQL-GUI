@@ -95,8 +95,8 @@ pub fn query_result_to_sql_result_data(
             }
 
             SqlResultData {
-                execution_time_ms: qr.execution_time_ms as i32,
-                affected_rows: qr.affected_rows.unwrap_or(0) as i32,
+                execution_time_ms: qr.execution_time_ms.min(i32::MAX as u64) as i32,
+                affected_rows: qr.affected_rows.unwrap_or(0).min(i32::MAX as u64) as i32,
                 message,
                 error_message: String::new(),
                 columns: qr.columns,

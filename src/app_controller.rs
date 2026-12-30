@@ -26,9 +26,11 @@ pub struct PendingDestructiveQuery {
 
 #[derive(Clone)]
 pub struct PendingCellEdit {
+    pub db: String,
     pub table: String,
     pub column: String,
     pub pk_values: Vec<(String, BindValue)>,
+    pub columns_info: Vec<TableColumnInfo>,
 }
 
 fn format_size(bytes: i64) -> String {
@@ -64,6 +66,7 @@ pub struct AppController {
     create_columns: Arc<Mutex<Vec<CreateTableColumnItem>>>,
     insert_fields: Arc<Mutex<Vec<InsertFieldItem>>>,
     table_insert_fields: Arc<Mutex<Vec<TableInsertField>>>,
+    table_insert_target_db: Arc<Mutex<String>>,
     table_insert_target_table: Arc<Mutex<String>>,
     pending_cell_edit: Arc<Mutex<Option<PendingCellEdit>>>,
     pending_delete_row: Arc<Mutex<Option<DeleteRowSnapshot>>>,
@@ -100,6 +103,7 @@ impl AppController {
             }])),
             insert_fields: Arc::new(Mutex::new(Vec::new())),
             table_insert_fields: Arc::new(Mutex::new(Vec::new())),
+            table_insert_target_db: Arc::new(Mutex::new(String::new())),
             table_insert_target_table: Arc::new(Mutex::new(String::new())),
             pending_cell_edit: Arc::new(Mutex::new(None)),
             pending_delete_row: Arc::new(Mutex::new(None)),
@@ -117,6 +121,7 @@ impl AppController {
     pub fn clear_pending_mutation_state(&self, app: Option<&AppWindow>) {
         *self.pending_delete_row.lock().unwrap() = None;
         *self.pending_cell_edit.lock().unwrap() = None;
+        *self.table_insert_target_db.lock().unwrap() = String::new();
         *self.table_insert_target_table.lock().unwrap() = String::new();
         if let Some(app) = app {
             app.set_table_cell_edit_open(false);
@@ -444,9 +449,23 @@ impl AppController {
                         }
                         "delete_row" => {
                             let snapshot_opt = ctrl.pending_delete_row.lock().unwrap().take();
+                            let active_db = ctrl.current_db.lock().unwrap().clone();
                             let active_table = ctrl.current_table.lock().unwrap().clone();
                             let snapshot = match data::validate_delete_snapshot(snapshot_opt.as_ref(), &active_table) {
-                                Ok(()) => snapshot_opt.unwrap(),
+                                Ok(()) => {
+                                    let s = snapshot_opt.unwrap();
+                                    if !s.db.is_empty() && !s.db.eq_ignore_ascii_case(&active_db) {
+                                        let err = format!(
+                                            "Snapshot database '{}' does not match active database '{}'",
+                                            s.db, active_db
+                                        );
+                                        let _ = weak.upgrade_in_event_loop(move |app| {
+                                            app.set_table_error_message(err.into());
+                                        });
+                                        return;
+                                    }
+                                    s
+                                }
                                 Err(err) => {
                                     let _ = weak.upgrade_in_event_loop(move |app| {
                                         app.set_table_error_message(err.into());
@@ -455,7 +474,7 @@ impl AppController {
                                 }
                             };
 
-                            let db = ctrl.current_db.lock().unwrap().clone();
+                            let db = if snapshot.db.is_empty() { active_db } else { snapshot.db.clone() };
                             let cols = ctrl.current_table_columns.lock().unwrap().clone();
                             let pk_refs: Vec<(&str, BindValue)> = snapshot.pk_values.iter().map(|(k, v)| (k.as_str(), v.clone())).collect();
                             let del_res = data::delete_row(&ctrl.state, &db, &snapshot.table, &pk_refs, &cols).await;
@@ -768,9 +787,11 @@ impl AppController {
             let ctrl = self.clone();
             app.on_prev_table_page(move || {
                 let mut offset = ctrl.table_offset.lock().unwrap();
-                let limit = *ctrl.table_limit.lock().unwrap();
+                let limit = (*ctrl.table_limit.lock().unwrap()).max(1);
                 if *offset >= limit {
                     *offset -= limit;
+                } else {
+                    *offset = 0;
                 }
                 drop(offset);
                 if let Some(app) = weak.upgrade() {
@@ -783,9 +804,15 @@ impl AppController {
             let weak = weak.clone();
             let ctrl = self.clone();
             app.on_next_table_page(move || {
+                let total_rows = weak
+                    .upgrade()
+                    .map(|app| app.get_table_total_rows() as i64)
+                    .unwrap_or(i64::MAX);
                 let mut offset = ctrl.table_offset.lock().unwrap();
-                let limit = *ctrl.table_limit.lock().unwrap();
-                *offset += limit;
+                let limit = (*ctrl.table_limit.lock().unwrap()).max(1);
+                if *offset + limit < total_rows {
+                    *offset += limit;
+                }
                 drop(offset);
                 if let Some(app) = weak.upgrade() {
                     ctrl.refresh_table_data(&app);
@@ -797,7 +824,7 @@ impl AppController {
             let weak = weak.clone();
             let ctrl = self.clone();
             app.on_set_table_limit(move |l| {
-                *ctrl.table_limit.lock().unwrap() = l as i64;
+                *ctrl.table_limit.lock().unwrap() = (l as i64).clamp(1, 10_000);
                 *ctrl.table_offset.lock().unwrap() = 0;
                 if let Some(app) = weak.upgrade() {
                     ctrl.refresh_table_data(&app);
@@ -844,7 +871,7 @@ impl AppController {
                 let local_idx = if (row_idx as i64) >= offset {
                     (row_idx as i64 - offset) as usize
                 } else {
-                    row_idx as usize
+                    return;
                 };
 
                 let target_row = {
@@ -864,6 +891,7 @@ impl AppController {
                         BindValue::Null => "NULL".to_string(),
                         BindValue::String(s) => format!("'{}'", s),
                         BindValue::Int(i) => i.to_string(),
+                        BindValue::UInt(u) => u.to_string(),
                         BindValue::Float(f) => f.to_string(),
                         BindValue::Bool(b) => b.to_string(),
                     };
@@ -871,7 +899,8 @@ impl AppController {
                     captured_pks.push((pri.field.clone(), bind_val));
                 }
 
-                let snapshot = DeleteRowSnapshot::new(&tbl, captured_pks);
+                let db = ctrl.current_db.lock().unwrap().clone();
+                let snapshot = DeleteRowSnapshot::with_db(&db, &tbl, captured_pks);
                 *ctrl.pending_delete_row.lock().unwrap() = Some(snapshot);
                 *ctrl.pending_dialog_action.lock().unwrap() = ("delete_row".to_string(), tbl.clone());
 
@@ -901,7 +930,7 @@ impl AppController {
                 let local_idx = if (row_idx as i64) >= offset {
                     (row_idx as i64 - offset) as usize
                 } else {
-                    row_idx as usize
+                    return;
                 };
 
                 let raw_rows = ctrl.raw_table_rows.lock().unwrap();
@@ -925,11 +954,14 @@ impl AppController {
                     captured_pks.push((pri.field.clone(), BindValue::from(val)));
                 }
 
+                let db = ctrl.current_db.lock().unwrap().clone();
                 let tbl = ctrl.current_table.lock().unwrap().clone();
                 *ctrl.pending_cell_edit.lock().unwrap() = Some(PendingCellEdit {
+                    db,
                     table: tbl,
                     column: target_col.field.clone(),
                     pk_values: captured_pks,
+                    columns_info: cols,
                 });
 
                 let cell_val = target_row.as_object().and_then(|obj| obj.get(&target_col.field)).unwrap_or(&Value::Null);
@@ -985,8 +1017,8 @@ impl AppController {
                 }
 
                 tokio::spawn(async move {
-                    let db = ctrl.current_db.lock().unwrap().clone();
-                    let cols = ctrl.current_table_columns.lock().unwrap().clone();
+                    let db = pending.db.clone();
+                    let cols = pending.columns_info.clone();
                     let bind_val = if is_null {
                         BindValue::Null
                     } else {
@@ -1071,7 +1103,9 @@ impl AppController {
                     });
                 }
 
+                let db = ctrl.current_db.lock().unwrap().clone();
                 *ctrl.table_insert_fields.lock().unwrap() = insert_fields.clone();
+                *ctrl.table_insert_target_db.lock().unwrap() = db;
                 *ctrl.table_insert_target_table.lock().unwrap() = tbl.clone();
 
                 if let Some(app) = weak.upgrade() {
@@ -1148,9 +1182,10 @@ impl AppController {
                 tokio::spawn(async move {
                     let db = ctrl.current_db.lock().unwrap().clone();
                     let tbl = ctrl.current_table.lock().unwrap().clone();
+                    let target_db = ctrl.table_insert_target_db.lock().unwrap().clone();
                     let target_tbl = ctrl.table_insert_target_table.lock().unwrap().clone();
 
-                    if let Err(err) = data::validate_insert_target_table(&target_tbl, &tbl) {
+                    if let Err(err) = data::validate_insert_target(&target_db, &target_tbl, &db, &tbl) {
                         let _ = weak.upgrade_in_event_loop(move |app| {
                             app.set_table_insert_modal_loading(false);
                             app.set_table_insert_modal_error(err.into());
@@ -1987,7 +2022,15 @@ impl AppController {
                                 return;
                             }
                         };
-                        let ctype = c.col_type.to_string();
+                        let ctype = match table::validate_column_type(&c.col_type.to_string()) {
+                            Ok(t) => t,
+                            Err(e) => {
+                                let _ = weak.upgrade_in_event_loop(move |app| {
+                                    app.set_create_table_error_message(e.into());
+                                });
+                                return;
+                            }
+                        };
                         let clen = c.length.to_string();
                         let type_str = if !clen.trim().is_empty() {
                             match validate_column_length(&clen) {
@@ -2181,8 +2224,8 @@ impl AppController {
             return;
         }
 
-        let limit = *self.table_limit.lock().unwrap();
-        let offset = *self.table_offset.lock().unwrap();
+        let limit = (*self.table_limit.lock().unwrap()).max(1);
+        let offset = (*self.table_offset.lock().unwrap()).max(0);
         let sort_col = self.table_sort_col.lock().unwrap().clone();
         let sort_order = self.table_sort_order.lock().unwrap().clone();
 
@@ -2220,16 +2263,16 @@ impl AppController {
                 match data_res {
                     Ok(data_resp) => {
                         *raw_cache.lock().unwrap() = data_resp.data.clone();
-                        app.set_table_total_rows(data_resp.pagination.total as i32);
+                        app.set_table_total_rows(data_resp.pagination.total.min(i32::MAX as i64) as i32);
                         let total_pages = if data_resp.pagination.total == 0 {
                             1
                         } else {
                             ((data_resp.pagination.total as f64) / (limit as f64)).ceil() as i32
                         };
                         let curr_page = (offset / limit) + 1;
-                        app.set_table_current_page(curr_page as i32);
+                        app.set_table_current_page(curr_page.min(i32::MAX as i64) as i32);
                         app.set_table_total_pages(total_pages);
-                        app.set_table_limit(limit as i32);
+                        app.set_table_limit(limit.min(i32::MAX as i64) as i32);
 
                         let col_items: Vec<SharedString> = data_resp.columns.iter().map(|c| c.clone().into()).collect();
                         app.set_table_columns(ModelRc::from(Rc::new(VecModel::from(col_items))));

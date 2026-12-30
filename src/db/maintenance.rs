@@ -269,6 +269,12 @@ pub async fn export_database_stream(
         .map_err(|e| format!("Failed to fetch tables: {}", e))?;
     let table_names: Vec<String> = table_rows.iter().map(|r| r.try_get(0).unwrap_or_default()).collect();
 
+    if include_data {
+        let _ = sqlx::query("START TRANSACTION WITH CONSISTENT SNAPSHOT")
+            .execute(&mut *conn)
+            .await;
+    }
+
     let mut tables_exported = 0;
 
     if format == "sql" {
@@ -326,6 +332,8 @@ pub async fn export_database_stream(
                                 row_vals.push("NULL".to_string());
                             } else if let Some(n) = val.as_i64() {
                                 row_vals.push(n.to_string());
+                            } else if let Some(u) = val.as_u64() {
+                                row_vals.push(u.to_string());
                             } else if let Some(f) = val.as_f64() {
                                 row_vals.push(f.to_string());
                             } else if let Some(b) = val.as_bool() {
@@ -436,6 +444,10 @@ pub async fn export_database_stream(
         tables_exported = table_names.len();
     }
 
+    if include_data {
+        let _ = sqlx::query("COMMIT").execute(&mut *conn).await;
+    }
+
     writer.flush().await.map_err(|e| e.to_string())?;
     let metadata = tokio::fs::metadata(file_path).await.map_err(|e| e.to_string())?;
 
@@ -495,6 +507,8 @@ pub async fn export_database(
                                 row_vals.push("NULL".to_string());
                             } else if let Some(n) = val.as_i64() {
                                 row_vals.push(n.to_string());
+                            } else if let Some(u) = val.as_u64() {
+                                row_vals.push(u.to_string());
                             } else if let Some(f) = val.as_f64() {
                                 row_vals.push(f.to_string());
                             } else if let Some(b) = val.as_bool() {
@@ -589,8 +603,8 @@ pub async fn import_sql_content(
 
     // In MySQL, DDL statements cause an implicit commit. Only wrap pure DML in an explicit transaction.
     let has_ddl = statements.iter().any(|stmt| {
-        let trimmed = stmt.trim_start();
-        let upper = trimmed.to_uppercase();
+        let stripped = crate::db::sanitize::strip_leading_comments(stmt);
+        let upper = stripped.to_uppercase();
         upper.starts_with("CREATE")
             || upper.starts_with("DROP")
             || upper.starts_with("ALTER")
@@ -611,8 +625,8 @@ pub async fn import_sql_content(
         match conn.execute(stmt.as_str()).await {
             Ok(_) => success_count += 1,
             Err(e) => {
-                let trunc = if stmt.len() > 100 {
-                    format!("{}...", &stmt[0..100])
+                let trunc = if stmt.chars().count() > 100 {
+                    format!("{}...", stmt.chars().take(100).collect::<String>())
                 } else {
                     stmt.clone()
                 };
@@ -736,8 +750,7 @@ pub async fn import_csv_content(
 
         let mut query = sqlx::query(&insert_sql);
         for cell in row {
-            let restored = strip_formula_prefix(cell);
-            query = query.bind(restored);
+            query = query.bind(cell.as_str());
         }
 
         match query.execute(&mut *conn).await {

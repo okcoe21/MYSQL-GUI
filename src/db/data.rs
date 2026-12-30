@@ -9,6 +9,7 @@ pub enum BindValue {
     Null,
     String(String),
     Int(i64),
+    UInt(u64),
     Float(f64),
     Bool(bool),
 }
@@ -24,6 +25,7 @@ impl BindValue {
             BindValue::Null => "NULL".to_string(),
             BindValue::String(s) => s.clone(),
             BindValue::Int(i) => i.to_string(),
+            BindValue::UInt(u) => u.to_string(),
             BindValue::Float(f) => f.to_string(),
             BindValue::Bool(b) => b.to_string(),
         }
@@ -38,6 +40,8 @@ impl From<&Value> for BindValue {
             Value::Number(n) => {
                 if let Some(i) = n.as_i64() {
                     BindValue::Int(i)
+                } else if let Some(u) = n.as_u64() {
+                    BindValue::UInt(u)
                 } else if let Some(f) = n.as_f64() {
                     BindValue::Float(f)
                 } else {
@@ -72,17 +76,47 @@ pub struct PreparedDelete {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct DeleteRowSnapshot {
+    pub db: String,
     pub table: String,
     pub pk_values: Vec<(String, BindValue)>,
 }
 
 impl DeleteRowSnapshot {
+    #[allow(dead_code)]
     pub fn new(table: impl Into<String>, pk_values: Vec<(String, BindValue)>) -> Self {
         Self {
+            db: String::new(),
             table: table.into(),
             pk_values,
         }
     }
+
+    pub fn with_db(
+        db: impl Into<String>,
+        table: impl Into<String>,
+        pk_values: Vec<(String, BindValue)>,
+    ) -> Self {
+        Self {
+            db: db.into(),
+            table: table.into(),
+            pk_values,
+        }
+    }
+}
+
+pub fn validate_insert_target(
+    target_db: &str,
+    target_table: &str,
+    active_db: &str,
+    active_table: &str,
+) -> Result<(), String> {
+    if !target_db.is_empty() && !target_db.eq_ignore_ascii_case(active_db) {
+        return Err(format!(
+            "Insert target database '{}' does not match active database '{}'",
+            target_db, active_db
+        ));
+    }
+    validate_insert_target_table(target_table, active_table)
 }
 
 pub fn validate_insert_target_table(target_table: &str, active_table: &str) -> Result<(), String> {
@@ -126,6 +160,7 @@ fn bind_value<'a>(
         BindValue::Null => query.bind(None::<String>),
         BindValue::String(s) => query.bind(s.as_str()),
         BindValue::Int(i) => query.bind(*i),
+        BindValue::UInt(u) => query.bind(*u),
         BindValue::Float(f) => query.bind(*f),
         BindValue::Bool(b) => query.bind(*b),
     }
@@ -334,6 +369,7 @@ pub async fn get_data(
     sort_col: Option<&str>,
     sort_order: Option<&str>,
 ) -> Result<GetDataResponse, String> {
+    let (limit, offset) = crate::db::sanitize::clamp_limit_offset(limit, offset);
     let mut conn = state.get_connection(Some(db)).await?;
     let sanitized_table = sanitize_identifier(table)?;
     
@@ -770,5 +806,21 @@ mod tests {
         assert!(res.is_err());
         let err = res.unwrap_err();
         assert!(err.contains("is a primary key and cannot be edited directly"));
+    }
+
+    #[test]
+    fn test_bind_value_preserves_u64() {
+        let big: u64 = u64::MAX - 3;
+        let v = serde_json::Value::Number(serde_json::Number::from(big));
+        assert_eq!(BindValue::from(&v), BindValue::UInt(big));
+        assert_eq!(BindValue::from(&v).to_display_string(), big.to_string());
+    }
+
+    #[test]
+    fn test_validate_insert_target_db_mismatch() {
+        assert!(validate_insert_target("app", "users", "app", "users").is_ok());
+        assert!(validate_insert_target("", "users", "app", "users").is_ok());
+        let err = validate_insert_target("prod", "users", "staging", "users").unwrap_err();
+        assert!(err.contains("does not match active database"));
     }
 }

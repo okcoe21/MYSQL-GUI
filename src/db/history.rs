@@ -76,47 +76,143 @@ pub fn redact_secrets(sql: &str) -> String {
             }
         }
 
-        // Check for PASSWORD('...')
-        if i + 8 <= len {
-            let slice: String = chars[i..i + 8].iter().collect();
-            if slice.eq_ignore_ascii_case("PASSWORD") {
-                let is_start = i == 0 || (!chars[i - 1].is_alphanumeric() && chars[i - 1] != '_');
-                let after_pwd = i + 8;
-                let is_end = after_pwd >= len || (!chars[after_pwd].is_alphanumeric() && chars[after_pwd] != '_');
+        // Check for PASSWORD('...') / OLD_PASSWORD('...')
+        for kw in ["OLD_PASSWORD", "PASSWORD"] {
+            let kw_len = kw.len();
+            if i + kw_len <= len {
+                let slice: String = chars[i..i + kw_len].iter().collect();
+                if slice.eq_ignore_ascii_case(kw) {
+                    let is_start = i == 0 || (!chars[i - 1].is_alphanumeric() && chars[i - 1] != '_');
+                    let after_pwd = i + kw_len;
+                    let is_end = after_pwd >= len || (!chars[after_pwd].is_alphanumeric() && chars[after_pwd] != '_');
 
-                if is_start && is_end {
-                    let mut j = after_pwd;
-                    while j < len && chars[j].is_whitespace() {
-                        j += 1;
-                    }
-                    if j < len && chars[j] == '(' {
-                        let mut k = j + 1;
-                        while k < len && chars[k].is_whitespace() {
-                            k += 1;
+                    if is_start && is_end {
+                        let mut j = after_pwd;
+                        while j < len && chars[j].is_whitespace() {
+                            j += 1;
                         }
-                        if k < len && (chars[k] == '\'' || chars[k] == '"') {
-                            let quote = chars[k];
-                            let mut m = k + 1;
-                            while m < len {
-                                if chars[m] == quote {
-                                    if m + 1 < len && chars[m + 1] == quote {
+                        if j < len && chars[j] == '(' {
+                            let mut k = j + 1;
+                            while k < len && chars[k].is_whitespace() {
+                                k += 1;
+                            }
+                            if k < len && (chars[k] == '\'' || chars[k] == '"') {
+                                let quote = chars[k];
+                                let mut m = k + 1;
+                                while m < len {
+                                    if chars[m] == quote {
+                                        if m + 1 < len && chars[m + 1] == quote {
+                                            m += 2;
+                                            continue;
+                                        }
+                                        break;
+                                    } else if chars[m] == '\\' && m + 1 < len {
                                         m += 2;
-                                        continue;
+                                    } else {
+                                        m += 1;
                                     }
-                                    break;
-                                } else if chars[m] == '\\' && m + 1 < len {
-                                    m += 2;
-                                } else {
-                                    m += 1;
+                                }
+                                if m < len && chars[m] == quote {
+                                    for idx in i..k {
+                                        result.push(chars[idx]);
+                                    }
+                                    result.push_str("'***'");
+                                    i = m + 1;
+                                    continue;
                                 }
                             }
-                            if m < len && chars[m] == quote {
-                                for idx in i..k {
-                                    result.push(chars[idx]);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check for IDENTIFIED WITH <plugin> BY '...'
+        if i + 10 <= len {
+            let slice: String = chars[i..i + 10].iter().collect();
+            if slice.eq_ignore_ascii_case("IDENTIFIED") {
+                let is_start = i == 0 || (!chars[i - 1].is_alphanumeric() && chars[i - 1] != '_');
+                let after_id = i + 10;
+                let is_end = after_id >= len || (!chars[after_id].is_alphanumeric() && chars[after_id] != '_');
+                if is_start && is_end {
+                    let mut j = after_id;
+                    while j < len && chars[j].is_whitespace() { j += 1; }
+                    if j + 4 <= len && chars[j..j + 4].iter().collect::<String>().eq_ignore_ascii_case("WITH") {
+                        let after_with = j + 4;
+                        if after_with >= len || (!chars[after_with].is_alphanumeric() && chars[after_with] != '_') {
+                            let mut p = after_with;
+                            while p < len && chars[p].is_whitespace() { p += 1; }
+                            // skip plugin identifier
+                            while p < len && (chars[p].is_alphanumeric() || chars[p] == '_' || chars[p] == '-' || chars[p] == '\'' || chars[p] == '"') { p += 1; }
+                            while p < len && chars[p].is_whitespace() { p += 1; }
+                            if p + 2 <= len && chars[p..p + 2].iter().collect::<String>().eq_ignore_ascii_case("BY") {
+                                let after_by = p + 2;
+                                if after_by >= len || (!chars[after_by].is_alphanumeric() && chars[after_by] != '_') {
+                                    let mut k = after_by;
+                                    while k < len && chars[k].is_whitespace() { k += 1; }
+                                    if k < len && (chars[k] == '\'' || chars[k] == '"') {
+                                        let quote = chars[k];
+                                        let mut m = k + 1;
+                                        while m < len {
+                                            if chars[m] == quote {
+                                                if m + 1 < len && chars[m + 1] == quote { m += 2; continue; }
+                                                break;
+                                            } else if chars[m] == '\\' && m + 1 < len {
+                                                m += 2;
+                                            } else {
+                                                m += 1;
+                                            }
+                                        }
+                                        if m < len && chars[m] == quote {
+                                            for idx in i..k { result.push(chars[idx]); }
+                                            result.push_str("'***'");
+                                            i = m + 1;
+                                            continue;
+                                        }
+                                    }
                                 }
-                                result.push_str("'***'");
-                                i = m + 1;
-                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Check for SET PASSWORD ... = '...' (MySQL 8 syntax)
+        if i + 3 <= len && chars[i..i + 3].iter().collect::<String>().eq_ignore_ascii_case("SET") {
+            let is_start = i == 0 || (!chars[i - 1].is_alphanumeric() && chars[i - 1] != '_');
+            let after_set = i + 3;
+            let is_end = after_set >= len || (!chars[after_set].is_alphanumeric() && chars[after_set] != '_');
+            if is_start && is_end {
+                let mut j = after_set;
+                while j < len && chars[j].is_whitespace() { j += 1; }
+                if j + 8 <= len && chars[j..j + 8].iter().collect::<String>().eq_ignore_ascii_case("PASSWORD") {
+                    let after_pwd = j + 8;
+                    if after_pwd >= len || (!chars[after_pwd].is_alphanumeric() && chars[after_pwd] != '_') {
+                        let mut eq = after_pwd;
+                        while eq < len && chars[eq] != '=' && chars[eq] != ';' { eq += 1; }
+                        if eq < len && chars[eq] == '=' {
+                            let mut k = eq + 1;
+                            while k < len && chars[k].is_whitespace() { k += 1; }
+                            if k < len && (chars[k] == '\'' || chars[k] == '"') {
+                                let quote = chars[k];
+                                let mut m = k + 1;
+                                while m < len {
+                                    if chars[m] == quote {
+                                        if m + 1 < len && chars[m + 1] == quote { m += 2; continue; }
+                                        break;
+                                    } else if chars[m] == '\\' && m + 1 < len {
+                                        m += 2;
+                                    } else {
+                                        m += 1;
+                                    }
+                                }
+                                if m < len && chars[m] == quote {
+                                    for idx in i..k { result.push(chars[idx]); }
+                                    result.push_str("'***'");
+                                    i = m + 1;
+                                    continue;
+                                }
                             }
                         }
                     }
@@ -157,7 +253,15 @@ impl HistoryManager {
             it
         }).collect();
         if let Ok(json) = serde_json::to_string_pretty(&sanitized) {
-            let _ = fs::write(&self.file_path, json);
+            let tmp_path = self.file_path.with_extension("json.tmp");
+            if fs::write(&tmp_path, &json).is_ok() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = fs::set_permissions(&tmp_path, fs::Permissions::from_mode(0o600));
+                }
+                let _ = fs::rename(&tmp_path, &self.file_path);
+            }
         }
     }
 
@@ -218,5 +322,14 @@ mod tests {
 
         let q3 = "ALTER USER 'u'@'h' IDENTIFIED BY \"pass1\";";
         assert_eq!(redact_secrets(q3), "ALTER USER 'u'@'h' IDENTIFIED BY '***';");
+
+        let q4 = "CREATE USER 'u'@'%' IDENTIFIED WITH caching_sha2_password BY 'SuperSecret8!';";
+        assert_eq!(redact_secrets(q4), "CREATE USER 'u'@'%' IDENTIFIED WITH caching_sha2_password BY '***';");
+
+        let q5 = "SET PASSWORD FOR 'u'@'localhost' = 'NewPass#1';";
+        assert_eq!(redact_secrets(q5), "SET PASSWORD FOR 'u'@'localhost' = '***';");
+
+        let q6 = "SELECT OLD_PASSWORD('Legacy123');";
+        assert_eq!(redact_secrets(q6), "SELECT OLD_PASSWORD('***');");
     }
 }

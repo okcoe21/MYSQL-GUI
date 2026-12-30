@@ -149,11 +149,13 @@ pub async fn execute_query(
     let mut conn = state.get_connection(db).await?;
     let start = Instant::now();
     
-    let sql_upper = sql.trim().to_uppercase();
-    if sql_upper.starts_with("SELECT") 
-        || sql_upper.starts_with("SHOW") 
-        || sql_upper.starts_with("DESCRIBE") 
-        || sql_upper.starts_with("EXPLAIN") 
+    let sql_stripped = crate::db::sanitize::strip_leading_comments(sql);
+    let sql_upper = sql_stripped.to_uppercase();
+    if sql_upper.starts_with("SELECT")
+        || sql_upper.starts_with("WITH")
+        || sql_upper.starts_with("SHOW")
+        || sql_upper.starts_with("DESCRIBE")
+        || sql_upper.starts_with("EXPLAIN")
     {
         let rows = tokio::time::timeout(DEFAULT_QUERY_TIMEOUT, sqlx::query(sql).fetch_all(&mut *conn))
             .await

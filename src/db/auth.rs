@@ -88,7 +88,9 @@ pub async fn login_with_db(
 ) -> Result<ConnectionResult, String> {
     let port_num = port
         .parse::<u16>()
-        .map_err(|_| "Invalid port number. Port must be between 1 and 65535.".to_string())?;
+        .ok()
+        .filter(|&p| p >= 1)
+        .ok_or_else(|| "Invalid port number. Port must be between 1 and 65535.".to_string())?;
 
     let pool_options = MySqlPoolOptions::new()
         .max_connections(5)
