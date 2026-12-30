@@ -2,7 +2,7 @@ import { Theme } from "theme.slint";
 import { TabButton } from "components/button.slint";
 import { ConfirmDialog } from "components/dialog.slint";
 
-import { LoginView } from "views/login.slint";
+import { LoginView, SavedProfileItem } from "views/login.slint";
 import { TopBar } from "views/topbar.slint";
 import { Sidebar, DatabaseItem } from "views/sidebar.slint";
 import { ServerOverviewView, ProcessItem, DbSummaryItem } from "views/server_overview.slint";
@@ -62,6 +62,12 @@ export component AppWindow inherits Window {
     in-out property <bool> login-loading: false;
     in-out property <string> login-error-message: "";
     in-out property <bool> login-require-ssl: false;
+    in-out property <string> login-host: "localhost";
+    in-out property <string> login-port: "3306";
+    in-out property <string> login-username: "root";
+    in-out property <string> login-password: "";
+    in-out property <string> login-profile-name: "";
+    in-out property <[SavedProfileItem]> saved-profiles: [];
     in-out property <bool> is-encrypted: false;
 
     // Dialog state
@@ -214,6 +220,9 @@ export component AppWindow inherits Window {
     // Callbacks from UI to Rust
     callback request-login(string, string, string, string, bool);
     callback request-logout();
+    callback save-profile(string, string, string, string, string, bool);
+    callback load-profile(string);
+    callback delete-profile(string);
     callback toggle-theme();
 
     // Navigation callbacks
@@ -316,9 +325,24 @@ export component AppWindow inherits Window {
             height: 100%;
             loading: root.login-loading;
             error-message: root.login-error-message;
+            host <=> root.login-host;
+            port <=> root.login-port;
+            username <=> root.login-username;
+            password <=> root.login-password;
+            profile-name <=> root.login-profile-name;
             require-ssl <=> root.login-require-ssl;
+            saved-profiles: root.saved-profiles;
             connect(h, p, u, pwd, req_ssl) => {
                 root.request-login(h, p, u, pwd, req_ssl);
+            }
+            save-profile(name, h, p, u, pwd, req_ssl) => {
+                root.save-profile(name, h, p, u, pwd, req_ssl);
+            }
+            load-profile(id) => {
+                root.load-profile(id);
+            }
+            delete-profile(id) => {
+                root.delete-profile(id);
             }
         }
 

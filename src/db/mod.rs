@@ -9,3 +9,4 @@ pub mod server;
 pub mod objects;
 pub mod maintenance;
 pub mod history;
+pub mod profiles;

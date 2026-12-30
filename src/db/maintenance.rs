@@ -1,49 +1,77 @@
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 use sqlx::{Row, Executor};
 use serde_json::Value;
-use rand::seq::SliceRandom;
-use rand::Rng;
 use tokio::io::AsyncWriteExt;
 use crate::state::AppState;
 use crate::db::sanitize::{sanitize_identifier, escape_sql_string};
 use crate::db::models::row_to_json;
 use crate::db::query::split_sql_statements;
 
+static MOCK_RNG_COUNTER: AtomicU64 = AtomicU64::new(0x9e37_79b9_7f4a_7c15);
+
+fn next_u64() -> u64 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as u64)
+        .unwrap_or(0x517c_c1b7_2722_0a95);
+    let seq = MOCK_RNG_COUNTER.fetch_add(0x9e37_79b9_7f4a_7c15, Ordering::Relaxed);
+    let mut x = nanos ^ seq;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    x
+}
+
+fn rand_range(start: u64, end: u64) -> u64 {
+    if end <= start {
+        return start;
+    }
+    start + (next_u64() % (end - start))
+}
+
+fn rand_pick<'a>(items: &'a [&'a str]) -> &'a str {
+    items[(next_u64() as usize) % items.len()]
+}
+
 pub fn generate_mock_value(field_type: &str) -> String {
-    let mut rng = rand::thread_rng();
     match field_type {
         "name" => {
             let first_names = ["John", "Jane", "Michael", "Sarah", "Chris", "Emma", "David", "Olivia"];
             let last_names = ["Smith", "Johnson", "Brown", "Taylor", "Miller", "Wilson", "Moore"];
-            format!("{} {}", first_names.choose(&mut rng).unwrap_or(&"John"), last_names.choose(&mut rng).unwrap_or(&"Smith"))
+            format!("{} {}", rand_pick(&first_names), rand_pick(&last_names))
         }
         "email" => {
             let domains = ["example.com", "test.org", "gmail.com", "outlook.com"];
-            let r: String = (0..7).map(|_| rng.sample(rand::distributions::Alphanumeric) as char).collect();
-            format!("{}@{}", r.to_lowercase(), domains.choose(&mut rng).unwrap_or(&"example.com"))
+            let alphabet = b"abcdefghijklmnopqrstuvwxyz0123456789";
+            let r: String = (0..7)
+                .map(|_| alphabet[(next_u64() as usize) % alphabet.len()] as char)
+                .collect();
+            format!("{}@{}", r, rand_pick(&domains))
         }
         "phone" => {
-            format!("+1-{}-{}-{}", rng.gen_range(100..1000), rng.gen_range(100..1000), rng.gen_range(1000..10000))
+            format!("+1-{}-{}-{}", rand_range(100, 1000), rand_range(100, 1000), rand_range(1000, 10000))
         }
         "date" => {
             let start = chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
-            let end = chrono::Utc::now().timestamp();
-            let random_ts = rng.gen_range(start..end);
+            let end = chrono::Utc::now().timestamp().max(start + 1);
+            let random_ts = start + (next_u64() % ((end - start) as u64)) as i64;
             let dt = chrono::DateTime::from_timestamp(random_ts, 0).unwrap().naive_utc();
             dt.date().to_string()
         }
         "datetime" => {
             let start = chrono::NaiveDate::from_ymd_opt(2020, 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
-            let end = chrono::Utc::now().timestamp();
-            let random_ts = rng.gen_range(start..end);
+            let end = chrono::Utc::now().timestamp().max(start + 1);
+            let random_ts = start + (next_u64() % ((end - start) as u64)) as i64;
             let dt = chrono::DateTime::from_timestamp(random_ts, 0).unwrap().naive_utc();
             dt.format("%Y-%m-%d %H:%M:%S").to_string()
         }
         "integer" => {
-            rng.gen_range(0..10000).to_string()
+            rand_range(0, 10000).to_string()
         }
         _ => {
             let words = ["lorem", "ipsum", "dolor", "sit", "amet", "consectetur", "adipiscing", "elit"];
-            let chosen: Vec<&str> = (0..5).map(|_| *words.choose(&mut rng).unwrap_or(&"lorem")).collect();
+            let chosen: Vec<&str> = (0..5).map(|_| rand_pick(&words)).collect();
             chosen.join(" ")
         }
     }

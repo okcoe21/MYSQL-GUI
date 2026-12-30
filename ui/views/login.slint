@@ -1,162 +1,277 @@
 import { Theme } from "../theme.slint";
-import { PrimaryButton } from "../components/button.slint";
+import { PrimaryButton, SecondaryButton, DangerButton } from "../components/button.slint";
 import { TextInputBox, PasswordInputBox, Checkbox } from "../components/input.slint";
 import { AlertBanner } from "../components/card.slint";
+
+export struct SavedProfileItem {
+    id: string,
+    name: string,
+    host: string,
+    port: string,
+    username: string,
+    require_ssl: bool,
+}
 
 export component LoginView inherits Rectangle {
     in-out property <string> host: "localhost";
     in-out property <string> port: "3306";
     in-out property <string> username: "root";
     in-out property <string> password: "";
+    in-out property <string> profile-name: "";
     in-out property <bool> require-ssl: false;
     in-out property <bool> loading: false;
     in-out property <string> error-message: "";
+    in-out property <[SavedProfileItem]> saved-profiles: [];
 
     callback connect(string, string, string, string, bool);
+    callback save-profile(string, string, string, string, string, bool);
+    callback load-profile(string);
+    callback delete-profile(string);
 
     background: Theme.bg-base;
 
     Flickable {
         width: 100%;
-        height: 80%;
-        // content-height: Math.max(parent.height, card.preferred-height + 40px);
+        height: 100%;
+        content-height: Math.max(self.height, card_wrap.preferred-height + 40px);
 
-        Rectangle {
-            width: 100%;
-            // height: Math.max(parent.height, card.preferred-height + 40px);
+        card_wrap := VerticalLayout {
+            padding: 24px;
+            alignment: center;
 
-            // Centered card
-            card := Rectangle {
-                width: 450px;
-                height: 530px;
-                background: Theme.bg-panel;
-                border-color: Theme.border;
-                border-width: 1px;
-                border-radius: Theme.radius;
-                // x: (parent.width - self.width) / 2;
-                // y: Math.max(20px, (parent.height - self.height) / 2);
+            HorizontalLayout {
+                alignment: center;
+                spacing: 20px;
 
-                VerticalLayout {
-                    padding: 32px;
-                    spacing: 16px;
+                if root.saved-profiles.length > 0 : Rectangle {
+                    width: 280px;
+                    background: Theme.bg-panel;
+                    border-color: Theme.border;
+                    border-width: 1px;
+                    border-radius: Theme.radius;
 
-                    // Brand / Title
-            VerticalLayout {
-                        spacing: 5px;
-                        alignment: center;
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 12px;
 
                         Text {
-                            text: "MySQL GUI";
+                            text: "SAVED PROFILES";
                             color: Theme.accent;
-                            font-size: Theme.font-xl;
-                            font-weight: 700;
-                            horizontal-alignment: center;
-                            font-family: Theme.font-mono;
-                        }
-
-                        Text {
-                            text: "Connect & Manage your MySQL server";
-                            color: Theme.text-muted;
                             font-size: Theme.font-xs;
-                            horizontal-alignment: center;
+                            font-weight: 700;
                             font-family: Theme.font-mono;
                         }
-                    }
-
-                    if root.error-message != "": AlertBanner {
-                        text: root.error-message;
-                        level: "error";
-                    }
-
-                    // Form inputs
-            VerticalLayout {
-                        spacing: 15px;
 
                         VerticalLayout {
-                            spacing: -10px;
-                            Text {
-                                text: "HOST";
-                                color: Theme.text-muted;
-                                font-size: Theme.font-xs;
-                                font-weight: 600;
-                                font-family: Theme.font-mono;
-                            }
+                            spacing: 8px;
 
-                            host_input := TextInputBox {
-                                text <=> root.host;
-                                placeholder: "localhost";
-                                enabled: !root.loading;
-                                accepted => { root.connect(root.host, root.port, root.username, root.password, root.require-ssl); }
+                            for profile in root.saved-profiles: Rectangle {
+                                background: Theme.bg-base;
+                                border-color: Theme.border;
+                                border-width: 1px;
+                                border-radius: Theme.radius;
+
+                                HorizontalLayout {
+                                    padding: 10px;
+                                    spacing: 8px;
+
+                                    VerticalLayout {
+                                        horizontal-stretch: 1;
+                                        spacing: 2px;
+
+                                        Text {
+                                            text: profile.name;
+                                            color: Theme.foreground;
+                                            font-size: Theme.font-sm;
+                                            font-weight: 600;
+                                            font-family: Theme.font-mono;
+                                        }
+
+                                        Text {
+                                            text: profile.username + "@" + profile.host + ":" + profile.port;
+                                            color: Theme.text-muted;
+                                            font-size: Theme.font-xs;
+                                            font-family: Theme.font-mono;
+                                        }
+                                    }
+
+                                    SecondaryButton {
+                                        text: "Load";
+                                        height: 28px;
+                                        enabled: !root.loading;
+                                        clicked => { root.load-profile(profile.id); }
+                                    }
+
+                                    DangerButton {
+                                        text: "X";
+                                        height: 28px;
+                                        enabled: !root.loading;
+                                        clicked => { root.delete-profile(profile.id); }
+                                    }
+                                }
                             }
                         }
 
+                        Rectangle { }
+                    }
+                }
+
+                // Centered login card
+                card := Rectangle {
+                    width: 450px;
+                    background: Theme.bg-panel;
+                    border-color: Theme.border;
+                    border-width: 1px;
+                    border-radius: Theme.radius;
+
+                    VerticalLayout {
+                        padding: 32px;
+                        spacing: 16px;
+
+                        // Brand / Title
                         VerticalLayout {
-                            spacing: -10px;
+                            spacing: 5px;
+                            alignment: center;
+
                             Text {
-                                text: "PORT";
-                                color: Theme.text-muted;
-                                font-size: Theme.font-xs;
-                                font-weight: 600;
+                                text: "MySQL GUI";
+                                color: Theme.accent;
+                                font-size: Theme.font-xl;
+                                font-weight: 700;
+                                horizontal-alignment: center;
                                 font-family: Theme.font-mono;
                             }
 
-                            port_input := TextInputBox {
-                                text <=> root.port;
-                                placeholder: "3306";
-                                enabled: !root.loading;
-                                accepted => { root.connect(root.host, root.port, root.username, root.password, root.require-ssl); }
+                            Text {
+                                text: "Connect & Manage your MySQL server";
+                                color: Theme.text-muted;
+                                font-size: Theme.font-xs;
+                                horizontal-alignment: center;
+                                font-family: Theme.font-mono;
                             }
                         }
 
-                        Checkbox {
-                            text: "Require SSL";
-                            checked <=> root.require-ssl;
+                        if root.error-message != "": AlertBanner {
+                            text: root.error-message;
+                            level: "error";
+                        }
+
+                        // Form inputs
+                        VerticalLayout {
+                            spacing: 15px;
+
+                            VerticalLayout {
+                                spacing: -10px;
+                                Text {
+                                    text: "HOST";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    font-family: Theme.font-mono;
+                                }
+
+                                host_input := TextInputBox {
+                                    text <=> root.host;
+                                    placeholder: "localhost";
+                                    enabled: !root.loading;
+                                    accepted => { root.connect(root.host, root.port, root.username, root.password, root.require-ssl); }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: -10px;
+                                Text {
+                                    text: "PORT";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    font-family: Theme.font-mono;
+                                }
+
+                                port_input := TextInputBox {
+                                    text <=> root.port;
+                                    placeholder: "3306";
+                                    enabled: !root.loading;
+                                    accepted => { root.connect(root.host, root.port, root.username, root.password, root.require-ssl); }
+                                }
+                            }
+
+                            Checkbox {
+                                text: "Require SSL";
+                                checked <=> root.require-ssl;
+                                enabled: !root.loading;
+                            }
+
+                            VerticalLayout {
+                                spacing: -10px;
+                                Text {
+                                    text: "USERNAME";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    font-family: Theme.font-mono;
+                                }
+
+                                user_input := TextInputBox {
+                                    text <=> root.username;
+                                    placeholder: "root";
+                                    enabled: !root.loading;
+                                    accepted => { root.connect(root.host, root.port, root.username, root.password, root.require-ssl); }
+                                }
+                            }
+
+                            VerticalLayout {
+                                spacing: -10px;
+                                Text {
+                                    text: "PASSWORD";
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 600;
+                                    font-family: Theme.font-mono;
+                                }
+
+                                pass_input := PasswordInputBox {
+                                    text <=> root.password;
+                                    placeholder: "* * * * * *";
+                                    enabled: !root.loading;
+                                    accepted => { root.connect(root.host, root.port, root.username, root.password, root.require-ssl); }
+                                }
+                            }
+
+                            HorizontalLayout {
+                                spacing: 8px;
+
+                                profile_name_input := TextInputBox {
+                                    horizontal-stretch: 1;
+                                    text <=> root.profile-name;
+                                    placeholder: "Profile name (optional)";
+                                    enabled: !root.loading;
+                                }
+
+                                SecondaryButton {
+                                    text: "Save Profile";
+                                    enabled: !root.loading && root.profile-name != "";
+                                    clicked => {
+                                        root.save-profile(
+                                            root.profile-name,
+                                            root.host,
+                                            root.port,
+                                            root.username,
+                                            root.password,
+                                            root.require-ssl,
+                                        );
+                                    }
+                                }
+                            }
+                        }
+
+                        PrimaryButton {
+                            text: "Connect";
+                            loading: root.loading;
                             enabled: !root.loading;
-                        }
-
-                        VerticalLayout {
-                            spacing: -10px;
-                            Text {
-                                text: "USERNAME";
-                                color: Theme.text-muted;
-                                font-size: Theme.font-xs;
-                                font-weight: 600;
-                                font-family: Theme.font-mono;
+                            clicked => {
+                                root.connect(root.host, root.port, root.username, root.password, root.require-ssl);
                             }
-
-                            user_input := TextInputBox {
-                                text <=> root.username;
-                                placeholder: "root";
-                                enabled: !root.loading;
-                                accepted => { root.connect(root.host, root.port, root.username, root.password, root.require-ssl); }
-                            }
-                        }
-
-                        VerticalLayout {
-                            spacing: -10px;
-                            Text {
-                                text: "PASSWORD";
-                                color: Theme.text-muted;
-                                font-size: Theme.font-xs;
-                                font-weight: 600;
-                                font-family: Theme.font-mono;
-                            }
-
-                            pass_input := PasswordInputBox {
-                                text <=> root.password;
-                                placeholder: "* * * * * *";
-                                enabled: !root.loading;
-                                accepted => { root.connect(root.host, root.port, root.username, root.password, root.require-ssl); }
-                            }
-                        }
-                    }
-
-                    PrimaryButton {
-                        text: "Connect";
-                        loading: root.loading;
-                        enabled: !root.loading;
-                        clicked => {
-                            root.connect(root.host, root.port, root.username, root.password, root.require-ssl);
                         }
                     }
                 }

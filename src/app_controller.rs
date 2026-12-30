@@ -5,14 +5,15 @@ use serde_json::Value;
 
 use crate::{
     AppWindow, ColumnInfoItem, CreateTableColumnItem, DatabaseItem, DbSummaryItem, DiagramTableItem,
-    HistoryDisplayItem, InsertFieldItem, MockColumnBlueprint, ProcessItem, RelationItem, SlowLogItem,
-    SqlResultRow, SqlTabItem, TableRowData, TableStatItem, UserItem, TableInsertField,
+    HistoryDisplayItem, InsertFieldItem, MockColumnBlueprint, ProcessItem, RelationItem, SavedProfileItem,
+    SlowLogItem, SqlResultRow, SqlTabItem, TableRowData, TableStatItem, UserItem, TableInsertField,
 };
 use crate::state::SharedState;
 use crate::tabs::{TabManager, SqlResultData, ExplainData};
 use crate::db::{
     auth, database, table, data::{self, BindValue, DeleteRowSnapshot}, query, server, objects, maintenance,
     history::HistoryManager,
+    profiles::ProfileManager,
     models::TableColumnInfo,
     sanitize::{build_query_builder_select, sanitize_identifier, validate_column_length, is_destructive},
 };
@@ -55,6 +56,7 @@ fn format_uptime(seconds: i64) -> String {
 pub struct AppController {
     state: SharedState,
     history_mgr: Arc<HistoryManager>,
+    profile_mgr: Arc<ProfileManager>,
     pub tab_mgr: Arc<Mutex<TabManager>>,
     current_db: Arc<Mutex<String>>,
     current_table: Arc<Mutex<String>>,
@@ -85,6 +87,7 @@ impl AppController {
         Self {
             state,
             history_mgr: Arc::new(HistoryManager::new()),
+            profile_mgr: Arc::new(ProfileManager::new()),
             tab_mgr: Arc::new(Mutex::new(TabManager::new())),
             current_db: Arc::new(Mutex::new(String::new())),
             current_table: Arc::new(Mutex::new(String::new())),
@@ -206,6 +209,81 @@ impl AppController {
                         app.set_active_view("server_overview".into());
                     });
                 });
+            });
+        }
+
+        // 1b. Saved Connection Profiles (OS Keyring)
+        {
+            let weak = weak.clone();
+            let ctrl = self.clone();
+            app.on_save_profile(move |name, host, port, user, pwd, req_ssl| {
+                let res = ctrl.profile_mgr.upsert(
+                    name.as_str(),
+                    host.as_str(),
+                    port.as_str(),
+                    user.as_str(),
+                    pwd.as_str(),
+                    req_ssl,
+                );
+                if let Some(app) = weak.upgrade() {
+                    match res {
+                        Ok(_) => {
+                            app.set_login_error_message("".into());
+                            app.set_login_profile_name("".into());
+                            ctrl.refresh_profiles(&app);
+                        }
+                        Err(e) => {
+                            app.set_login_error_message(e.into());
+                        }
+                    }
+                }
+            });
+        }
+
+        {
+            let weak = weak.clone();
+            let ctrl = self.clone();
+            app.on_load_profile(move |id| {
+                let id_str = id.to_string();
+                let profile = ctrl.profile_mgr.load().into_iter().find(|p| p.id == id_str);
+                if let Some(app) = weak.upgrade() {
+                    if let Some(p) = profile {
+                        app.set_login_host(p.host.into());
+                        app.set_login_port(p.port.into());
+                        app.set_login_username(p.username.into());
+                        app.set_login_profile_name(p.name.into());
+                        app.set_login_require_ssl(p.require_ssl);
+                        match ctrl.profile_mgr.get_password(&p.id) {
+                            Ok(pwd) => {
+                                app.set_login_password(pwd.into());
+                                app.set_login_error_message("".into());
+                            }
+                            Err(e) => {
+                                app.set_login_password("".into());
+                                app.set_login_error_message(e.into());
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        {
+            let weak = weak.clone();
+            let ctrl = self.clone();
+            app.on_delete_profile(move |id| {
+                let res = ctrl.profile_mgr.delete(id.as_str());
+                if let Some(app) = weak.upgrade() {
+                    match res {
+                        Ok(_) => {
+                            app.set_login_error_message("".into());
+                            ctrl.refresh_profiles(&app);
+                        }
+                        Err(e) => {
+                            app.set_login_error_message(e.into());
+                        }
+                    }
+                }
             });
         }
 
@@ -2163,7 +2241,25 @@ impl AppController {
             });
         }
 
+        self.refresh_profiles(app);
         self.sync_active_tab_to_ui(app);
+    }
+
+    pub fn refresh_profiles(&self, app: &AppWindow) {
+        let items: Vec<SavedProfileItem> = self
+            .profile_mgr
+            .load()
+            .into_iter()
+            .map(|p| SavedProfileItem {
+                id: p.id.into(),
+                name: p.name.into(),
+                host: p.host.into(),
+                port: p.port.into(),
+                username: p.username.into(),
+                require_ssl: p.require_ssl,
+            })
+            .collect();
+        app.set_saved_profiles(ModelRc::from(Rc::new(VecModel::from(items))));
     }
 
     // Helper refresh functions
