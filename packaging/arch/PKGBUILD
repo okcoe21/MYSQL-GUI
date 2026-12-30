@@ -1,7 +1,7 @@
 # Maintainer: okcoe21 <https://github.com/okcoe21>
 pkgname=mysql-gui-bin
 _pkgname=mysql-gui
-pkgver=3.1.0
+pkgver=3.2.0
 pkgrel=1
 pkgdesc="High-performance native MySQL & MariaDB desktop client built with Rust and Slint (Binary release)"
 arch=('x86_64')

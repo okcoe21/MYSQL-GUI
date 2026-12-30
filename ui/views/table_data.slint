@@ -268,35 +268,77 @@ export component TableDataView inherits Rectangle {
         // Data Table Panel
         PanelCard {
             vertical-stretch: 1;
-            VerticalLayout {
-                padding: 0px;
+            table_viewport := Rectangle {
+                clip: true;
 
-                // Header Row
-                Rectangle {
-                    height: 36px;
-                    background: Theme.bg-header;
-                    border-color: Theme.border;
-                    border-width: 1px;
+                property <int> num-cols: Math.max(1, root.columns.length);
+                property <length> action-w: 56px;
+                property <length> cell-gap: 8px;
+                property <length> pad-x: 12px;
+                property <length> col-w: Math.max(
+                    150px,
+                    (self.width - 2 * self.pad-x - self.action-w - self.num-cols * self.cell-gap) / self.num-cols
+                );
+                property <length> total-table-w: self.pad-x * 2 + self.action-w + self.num-cols * (self.col-w + self.cell-gap);
 
-                    HorizontalLayout {
-                        padding-left: 12px;
-                        padding-right: 12px;
-                        spacing: 8px;
+                // Loading / Empty states
+                if root.loading : Text {
+                    width: parent.width;
+                    height: 120px;
+                    text: "Loading data...";
+                    color: Theme.accent;
+                    font-size: Theme.font-sm;
+                    font-family: Theme.font-mono;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
 
-                        // Actions header
+                if !root.loading && root.rows.length == 0 : Text {
+                    width: parent.width;
+                    height: 120px;
+                    text: "Table is empty. No rows found.";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-sm;
+                    font-family: Theme.font-mono;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+
+                if !root.loading && root.rows.length > 0 : Flickable {
+                    width: 100%;
+                    height: 100%;
+                    content-width: Math.max(self.width, table_viewport.total-table-w);
+                    content-height: Math.max(self.height, 36px + rows_layout.preferred-height);
+
+                    // Sticky-left/synchronized Header Row
+                    header_row := Rectangle {
+                        x: 0px;
+                        y: 0px;
+                        width: Math.max(parent.width, table_viewport.total-table-w);
+                        height: 36px;
+                        background: Theme.bg-header;
+                        border-color: Theme.border;
+                        border-width: 1px;
+
                         Text {
+                            x: table_viewport.pad-x;
+                            y: 0px;
+                            width: table_viewport.action-w;
+                            height: parent.height;
                             text: "ACTION";
                             color: Theme.accent;
                             font-size: Theme.font-xs;
                             font-weight: 700;
                             font-family: Theme.font-mono;
-                            width: 65px;
                             vertical-alignment: center;
                         }
 
-                        // Column headers
-                        for col in root.columns: Rectangle {
-                            height: 36px;
+                        for col[col_idx] in root.columns: Rectangle {
+                            x: table_viewport.pad-x + table_viewport.action-w + table_viewport.cell-gap + col_idx * (table_viewport.col-w + table_viewport.cell-gap);
+                            y: 0px;
+                            width: table_viewport.col-w;
+                            height: parent.height;
+                            clip: true;
                             background: col_touch.has-hover ? Theme.bg-hover : transparent;
 
                             HorizontalLayout {
@@ -306,6 +348,7 @@ export component TableDataView inherits Rectangle {
                                 padding-right: 6px;
 
                                 Text {
+                                    horizontal-stretch: 1;
                                     text: col;
                                     color: (root.sort-col == col) ? Theme.accent : Theme.foreground;
                                     font-size: Theme.font-xs;
@@ -316,7 +359,7 @@ export component TableDataView inherits Rectangle {
                                 }
 
                                 if root.sort-col == col : Text {
-                                    text: root.sort-order == "ASC" ? "▲" : "▼";
+                                    text: root.sort-order == "ASC" ? "^" : "v";
                                     color: Theme.accent;
                                     font-size: 10px;
                                     vertical-alignment: center;
@@ -329,113 +372,85 @@ export component TableDataView inherits Rectangle {
                             }
                         }
                     }
-                }
 
-                // Table Rows
-                if root.loading : Rectangle {
-                    height: 120px;
-                    Text {
-                        text: "Loading data...";
-                        color: Theme.accent;
-                        font-size: Theme.font-sm;
-                        font-family: Theme.font-mono;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-
-                if !root.loading && root.rows.length == 0 : Rectangle {
-                    height: 120px;
-                    Text {
-                        text: "Table is empty. No rows found.";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-sm;
-                        font-family: Theme.font-mono;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                }
-
-                if !root.loading && root.rows.length > 0 : Flickable {
-                    vertical-stretch: 1;
-                    content-height: rows_layout.preferred-height;
-
+                    // Table Rows (exact same x/width formulas as header!)
                     rows_layout := VerticalLayout {
+                        x: 0px;
+                        y: 36px;
+                        width: Math.max(parent.width, table_viewport.total-table-w);
                         spacing: 1px;
 
                         for row in root.rows: Rectangle {
+                            width: parent.width;
                             height: 34px;
                             background: Math.mod(row.index, 2) == 0 ? Theme.bg-panel : Theme.bg-base;
                             border-color: Theme.border;
                             border-width: 1px;
 
-                            HorizontalLayout {
-                                padding-left: 12px;
-                                padding-right: 12px;
-                                spacing: 8px;
+                            // Action delete button
+                            if root.has-primary-key : del_btn := Rectangle {
+                                x: table_viewport.pad-x;
+                                y: (parent.height - self.height) / 2;
+                                width: 24px;
+                                height: 24px;
+                                border-radius: Theme.radius;
+                                background: del_touch.has-hover ? Theme.danger-subtle : transparent;
 
-                                // Action delete button
-                                HorizontalLayout {
-                                    width: 65px;
-
-                                    if root.has-primary-key : del_btn := Rectangle {
-                                        width: 24px;
-                                        height: 24px;
-                                        border-radius: Theme.radius;
-                                        background: del_touch.has-hover ? Theme.danger-subtle : transparent;
-
-                                        Text {
-                                            text: "✕";
-                                            color: del_touch.has-hover ? Theme.danger : Theme.text-subtle;
-                                            font-size: Theme.font-xs;
-                                            font-weight: 700;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-
-                                        del_touch := TouchArea {
-                                            mouse-cursor: pointer;
-                                            clicked => { root.delete-row(row.index); }
-                                        }
-                                    }
-
-                                    if !root.has-primary-key : Rectangle {
-                                        width: 24px;
-                                        height: 24px;
-                                        Text {
-                                            text: "🔒";
-                                            font-size: 11px;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
-                                        }
-                                    }
+                                Text {
+                                    text: "x";
+                                    color: del_touch.has-hover ? Theme.danger : Theme.text-subtle;
+                                    font-size: Theme.font-xs;
+                                    font-weight: 700;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
                                 }
 
-                                // Column cells
-                                for cell[col_idx] in row.cells: Rectangle {
-                                    height: 34px;
-                                    background: cell_touch.has-hover && root.has-primary-key ? Theme.bg-hover : transparent;
+                                del_touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.delete-row(row.index); }
+                                }
+                            }
 
-                                    HorizontalLayout {
-                                        padding-left: 6px;
-                                        padding-right: 6px;
-                                        Text {
-                                            text: cell == "NULL" ? "NULL" : cell;
-                                            color: cell == "NULL" ? Theme.text-subtle : Theme.foreground;
-                                            font-size: Theme.font-xs;
-                                            font-italic: cell == "NULL";
-                                            font-family: Theme.font-mono;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-                                    }
+                            if !root.has-primary-key : Text {
+                                x: table_viewport.pad-x;
+                                y: 0px;
+                                width: table_viewport.action-w;
+                                height: parent.height;
+                                text: "RO";
+                                color: Theme.text-subtle;
+                                font-size: 10px;
+                                font-family: Theme.font-mono;
+                                vertical-alignment: center;
+                            }
 
-                                    cell_touch := TouchArea {
-                                        enabled: root.has-primary-key;
-                                        mouse-cursor: root.has-primary-key ? pointer : default;
-                                        double-clicked => {
-                                            root.request-cell-edit(row.index, col_idx);
-                                        }
+                            // Column cells — mathematically locked to header positions
+                            for cell[col_idx] in row.cells: Rectangle {
+                                x: table_viewport.pad-x + table_viewport.action-w + table_viewport.cell-gap + col_idx * (table_viewport.col-w + table_viewport.cell-gap);
+                                y: 0px;
+                                width: table_viewport.col-w;
+                                height: parent.height;
+                                clip: true;
+                                background: cell_touch.has-hover && root.has-primary-key ? Theme.bg-hover : transparent;
+
+                                Text {
+                                    x: 6px;
+                                    y: 0px;
+                                    width: parent.width - 12px;
+                                    height: parent.height;
+                                    text: cell == "NULL" ? "NULL" : cell;
+                                    color: cell == "NULL" ? Theme.text-subtle : Theme.foreground;
+                                    font-size: Theme.font-xs;
+                                    font-italic: cell == "NULL";
+                                    font-family: Theme.font-mono;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+
+                                cell_touch := TouchArea {
+                                    enabled: root.has-primary-key;
+                                    mouse-cursor: root.has-primary-key ? pointer : default;
+                                    double-clicked => {
+                                        root.request-cell-edit(row.index, col_idx);
                                     }
                                 }
                             }

@@ -306,6 +306,12 @@ impl AppController {
                         "insert" => ctrl.prepare_insert_view(&app),
                         "mock_data" => ctrl.prepare_mock_data_view(&app),
                         "query_builder" => ctrl.refresh_query_builder(&app),
+                        "diagram" => {
+                            let cur_db = ctrl.current_db.lock().unwrap().clone();
+                            if !cur_db.is_empty() {
+                                app.invoke_select_diagram(cur_db.into());
+                            }
+                        }
                         "import" => {
                             ctrl.refresh_query_builder(&app);
                             let cur_tbl = ctrl.current_table.lock().unwrap().clone();
@@ -368,44 +374,61 @@ impl AppController {
                         let will_expand = !db_item.expanded;
                         db_item.expanded = will_expand;
                         let db_name = db_item.name.to_string();
+                        let needs_fetch = will_expand && db_item.tables.row_count() == 0;
 
-                        if will_expand && db_item.tables.row_count() == 0 {
-                            let ctrl = ctrl.clone();
-                            let weak = weak.clone();
+                        // Flip expand state immediately so the dropdown responds without waiting on DB I/O
+                        dbs.set_row_data(idx as usize, db_item);
+
+                        if needs_fetch {
+                            let ctrl_tbl = ctrl.clone();
+                            let weak_tbl = weak.clone();
+                            let db_tbl = db_name.clone();
                             tokio::spawn(async move {
-                                let tbl_res = table::list_tables(&ctrl.state, &db_name).await.unwrap_or_default();
-                                let obj_res = objects::get_objects(&ctrl.state, &db_name).await.ok();
-
-                                let _ = weak.upgrade_in_event_loop(move |app| {
+                                let tbl_res = table::list_tables(&ctrl_tbl.state, &db_tbl).await.unwrap_or_default();
+                                let _ = weak_tbl.upgrade_in_event_loop(move |app| {
                                     let dbs = app.get_databases();
-                                    if let Some(mut item) = dbs.row_data(idx as usize) {
-                                        let tbl_model = Rc::new(VecModel::from(
-                                            tbl_res.into_iter().map(SharedString::from).collect::<Vec<_>>()
-                                        ));
-                                        item.tables = ModelRc::from(tbl_model);
-
-                                        if let Some(objs) = obj_res {
-                                            let vw_model = Rc::new(VecModel::from(
-                                                objs.views.into_iter().map(SharedString::from).collect::<Vec<_>>()
-                                            ));
-                                            item.views = ModelRc::from(vw_model);
-
-                                            let proc_model = Rc::new(VecModel::from(
-                                                objs.procedures.into_iter().map(SharedString::from).collect::<Vec<_>>()
-                                            ));
-                                            item.procedures = ModelRc::from(proc_model);
-
-                                            let func_model = Rc::new(VecModel::from(
-                                                objs.functions.into_iter().map(SharedString::from).collect::<Vec<_>>()
-                                            ));
-                                            item.functions = ModelRc::from(func_model);
+                                    for i in 0..dbs.row_count() {
+                                        if let Some(mut item) = dbs.row_data(i) {
+                                            if item.name.as_str() == db_tbl {
+                                                let tbl_model = Rc::new(VecModel::from(
+                                                    tbl_res.into_iter().map(SharedString::from).collect::<Vec<_>>()
+                                                ));
+                                                item.tables = ModelRc::from(tbl_model);
+                                                dbs.set_row_data(i, item);
+                                                break;
+                                            }
                                         }
-                                        dbs.set_row_data(idx as usize, item);
                                     }
                                 });
                             });
-                        } else {
-                            dbs.set_row_data(idx as usize, db_item);
+
+                            let ctrl_obj = ctrl.clone();
+                            let weak_obj = weak.clone();
+                            let db_obj = db_name.clone();
+                            tokio::spawn(async move {
+                                if let Ok(objs) = objects::get_objects(&ctrl_obj.state, &db_obj).await {
+                                    let _ = weak_obj.upgrade_in_event_loop(move |app| {
+                                        let dbs = app.get_databases();
+                                        for i in 0..dbs.row_count() {
+                                            if let Some(mut item) = dbs.row_data(i) {
+                                                if item.name.as_str() == db_obj {
+                                                    item.views = ModelRc::from(Rc::new(VecModel::from(
+                                                        objs.views.into_iter().map(SharedString::from).collect::<Vec<_>>()
+                                                    )));
+                                                    item.procedures = ModelRc::from(Rc::new(VecModel::from(
+                                                        objs.procedures.into_iter().map(SharedString::from).collect::<Vec<_>>()
+                                                    )));
+                                                    item.functions = ModelRc::from(Rc::new(VecModel::from(
+                                                        objs.functions.into_iter().map(SharedString::from).collect::<Vec<_>>()
+                                                    )));
+                                                    dbs.set_row_data(i, item);
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                    });
+                                }
+                            });
                         }
                     }
                 }
@@ -1954,23 +1977,160 @@ impl AppController {
                     }
 
                     let _ = weak.upgrade_in_event_loop(move |app| {
-                        let diagram_tables: Vec<DiagramTableItem> = raw_tables.into_iter().map(|(tname, cols)| {
+                        const CARD_W: f32 = 220.0;
+                        const HEADER_H: f32 = 31.0;
+                        const ROW_H: f32 = 18.0;
+                        const PAD_Y: f32 = 10.0;
+                        const GAP_X: f32 = 80.0;
+                        const GAP_Y: f32 = 56.0;
+                        const MARGIN: f32 = 40.0;
+
+                        let count = raw_tables.len();
+                        let grid_cols = if count == 0 {
+                            1
+                        } else {
+                            (count as f32).sqrt().ceil().max(1.0) as usize
+                        };
+
+                        // Collect FK columns per table for quick lookup
+                        let mut fk_map: std::collections::HashMap<String, Vec<String>> =
+                            std::collections::HashMap::new();
+                        for v in &rels_res {
+                            if let (Some(t), Some(c)) = (
+                                v.get("TABLE_NAME").and_then(|s| s.as_str()),
+                                v.get("COLUMN_NAME").and_then(|s| s.as_str()),
+                            ) {
+                                fk_map.entry(t.to_string()).or_default().push(c.to_string());
+                            }
+                        }
+
+                        // Compute row heights first so cards never overlap vertically
+                        let mut row_max_h: Vec<f32> = Vec::new();
+                        for (i, (_, cols)) in raw_tables.iter().enumerate() {
+                            let r = i / grid_cols;
+                            let h = HEADER_H + PAD_Y + (cols.len().max(1) as f32) * ROW_H;
+                            if r >= row_max_h.len() {
+                                row_max_h.push(h);
+                            } else if h > row_max_h[r] {
+                                row_max_h[r] = h;
+                            }
+                        }
+
+                        let mut row_y: Vec<f32> = Vec::with_capacity(row_max_h.len());
+                        let mut cur_y = MARGIN;
+                        for rh in &row_max_h {
+                            row_y.push(cur_y);
+                            cur_y += *rh + GAP_Y;
+                        }
+
+                        // Position each table node and record anchor lookup
+                        let mut node_pos: std::collections::HashMap<String, (f32, f32, f32, f32, Vec<String>)> =
+                            std::collections::HashMap::new();
+                        let mut diagram_tables: Vec<DiagramTableItem> = Vec::with_capacity(count);
+                        let mut max_x = MARGIN + CARD_W + MARGIN;
+
+                        for (i, (tname, cols)) in raw_tables.into_iter().enumerate() {
+                            let r = i / grid_cols;
+                            let c = i % grid_cols;
+                            let x = MARGIN + (c as f32) * (CARD_W + GAP_X);
+                            let y = row_y[r];
+                            let h = HEADER_H + PAD_Y + (cols.len().max(1) as f32) * ROW_H;
+                            if x + CARD_W + MARGIN > max_x {
+                                max_x = x + CARD_W + MARGIN;
+                            }
+
+                            let fk_cols = fk_map.get(&tname).cloned().unwrap_or_default();
+                            node_pos.insert(tname.clone(), (x, y, CARD_W, h, cols.clone()));
+
                             let col_items: Vec<SharedString> = cols.into_iter().map(Into::into).collect();
-                            DiagramTableItem {
+                            let fk_items: Vec<SharedString> = fk_cols.into_iter().map(Into::into).collect();
+                            diagram_tables.push(DiagramTableItem {
                                 name: tname.into(),
                                 columns: ModelRc::from(Rc::new(VecModel::from(col_items))),
-                            }
-                        }).collect();
+                                fk_columns: ModelRc::from(Rc::new(VecModel::from(fk_items))),
+                                x,
+                                y,
+                                w: CARD_W,
+                                h,
+                            });
+                        }
 
-                        let rel_items: Vec<RelationItem> = rels_res.into_iter().map(|v| {
-                            RelationItem {
-                                table_name: v.get("TABLE_NAME").and_then(|s| s.as_str()).unwrap_or_default().into(),
-                                column_name: v.get("COLUMN_NAME").and_then(|s| s.as_str()).unwrap_or_default().into(),
-                                ref_table: v.get("REFERENCED_TABLE_NAME").and_then(|s| s.as_str()).unwrap_or_default().into(),
-                                ref_column: v.get("REFERENCED_COLUMN_NAME").and_then(|s| s.as_str()).unwrap_or_default().into(),
-                            }
-                        }).collect();
+                        let canvas_w = max_x.max(900.0);
+                        let canvas_h = cur_y.max(600.0);
 
+                        // Compute smooth cubic Bezier connector paths between FK columns
+                        let col_anchor_y = |y: f32, cols: &[String], col_name: &str| -> f32 {
+                            let idx = cols.iter().position(|c| c.eq_ignore_ascii_case(col_name)).unwrap_or(0);
+                            y + HEADER_H + 4.0 + (idx as f32) * ROW_H + ROW_H * 0.5
+                        };
+
+                        let mut rel_items: Vec<RelationItem> = Vec::new();
+                        for v in rels_res {
+                            let t_name = v.get("TABLE_NAME").and_then(|s| s.as_str()).unwrap_or_default();
+                            let c_name = v.get("COLUMN_NAME").and_then(|s| s.as_str()).unwrap_or_default();
+                            let r_table = v.get("REFERENCED_TABLE_NAME").and_then(|s| s.as_str()).unwrap_or_default();
+                            let r_col = v.get("REFERENCED_COLUMN_NAME").and_then(|s| s.as_str()).unwrap_or_default();
+
+                            let (x1, y1, x2, y2, path_commands) = match (node_pos.get(t_name), node_pos.get(r_table)) {
+                                (Some((sx, sy, sw, _, scols)), Some((tx, ty, tw, _, tcols))) => {
+                                    let sy_a = col_anchor_y(*sy, scols, c_name);
+                                    let ty_a = col_anchor_y(*ty, tcols, r_col);
+                                    if t_name == r_table {
+                                        let ex = sx + sw;
+                                        let loop_x = ex + 48.0;
+                                        let cmd = format!(
+                                            "M {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+                                            ex, sy_a, loop_x, sy_a, loop_x, ty_a, ex, ty_a
+                                        );
+                                        (ex, sy_a, ex, ty_a, cmd)
+                                    } else if *tx > *sx + *sw * 0.5 {
+                                        let p1x = sx + sw;
+                                        let p2x = *tx;
+                                        let dx = ((p2x - p1x).abs() * 0.5).max(40.0);
+                                        let cmd = format!(
+                                            "M {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+                                            p1x, sy_a, p1x + dx, sy_a, p2x - dx, ty_a, p2x, ty_a
+                                        );
+                                        (p1x, sy_a, p2x, ty_a, cmd)
+                                    } else if *sx > *tx + *tw * 0.5 {
+                                        let p1x = *sx;
+                                        let p2x = tx + tw;
+                                        let dx = ((p1x - p2x).abs() * 0.5).max(40.0);
+                                        let cmd = format!(
+                                            "M {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+                                            p1x, sy_a, p1x - dx, sy_a, p2x + dx, ty_a, p2x, ty_a
+                                        );
+                                        (p1x, sy_a, p2x, ty_a, cmd)
+                                    } else {
+                                        // Same column vertically — arc neatly out to the left side
+                                        let p1x = *sx;
+                                        let p2x = *tx;
+                                        let arc_x = (p1x.min(p2x) - 36.0).max(8.0);
+                                        let cmd = format!(
+                                            "M {:.1} {:.1} C {:.1} {:.1} {:.1} {:.1} {:.1} {:.1}",
+                                            p1x, sy_a, arc_x, sy_a, arc_x, ty_a, p2x, ty_a
+                                        );
+                                        (p1x, sy_a, p2x, ty_a, cmd)
+                                    }
+                                }
+                                _ => (0.0, 0.0, 0.0, 0.0, String::new()),
+                            };
+
+                            rel_items.push(RelationItem {
+                                table_name: t_name.into(),
+                                column_name: c_name.into(),
+                                ref_table: r_table.into(),
+                                ref_column: r_col.into(),
+                                path_commands: path_commands.into(),
+                                x1,
+                                y1,
+                                x2,
+                                y2,
+                            });
+                        }
+
+                        app.set_diagram_canvas_width(canvas_w);
+                        app.set_diagram_canvas_height(canvas_h);
                         app.set_diagram_tables(ModelRc::from(Rc::new(VecModel::from(diagram_tables))));
                         app.set_diagram_relations(ModelRc::from(Rc::new(VecModel::from(rel_items))));
                     });

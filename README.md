@@ -1,13 +1,13 @@
-# MySQL GUI (v3.1.0)
+# MySQL GUI (v3.2.0)
 
 A high-performance, native MySQL desktop client built with **Rust** and **Slint UI**.  
 Zero Electron. Zero Node.js. Zero web runtime overhead. Just pure native speed and direct SQL execution.
 
-![Version](https://img.shields.io/badge/version-3.1.0-blue)
+![Version](https://img.shields.io/badge/version-3.2.0-blue)
 ![Rust](https://img.shields.io/badge/Rust-2021-orange)
-![UI](https://img.shields.io/badge/UI-Slint%201.18-green)
+![UI](https://img.shields.io/badge/UI-Slint%201.19-green)
 ![Database](https://img.shields.io/badge/Database-MySQL%20%2F%20MariaDB-4479A1)
-![Tests](https://img.shields.io/badge/Tests-96%20Passing-brightgreen)
+![Tests](https://img.shields.io/badge/Tests-103%20Passing-brightgreen)
 
 ---
 
@@ -42,6 +42,8 @@ Zero Electron. Zero Node.js. Zero web runtime overhead. Just pure native speed a
 - **Presets Toolbar:** Fast shortcuts for `SELECT *`, count checks, query explanation, and query formatting.
 
 ### Developer Tools & Monitoring
+- **Saved Connection Profiles (OS Keyring):** Save, load, and delete MySQL connection profiles from the login screen. Metadata is stored in `0600` `profiles.json` with zero plaintext passwords; passwords are stored exclusively in the OS keyring (`keyring 4`: SecretService / Keychain / Credential Manager).
+- **Visual ER Schema Diagram:** Interactive 2D-scrollable schema canvas displaying positioned table cards, cubic Bezier foreign-key connector lines with endpoint dots, click-to-open table navigation, and a collapsible FK constraints list.
 - **Visual Query Builder:** Construct complex queries visually by selecting tables and conditions with live safe SQL generation.
 - **Transport Security Controls:** Optional "Require SSL" switch on login enforcing TLS connections; live encryption status badge (`SSL` / `NOT ENCRYPTED`) in the top navigation bar.
 - **Server Health & Monitoring:** Live connection stats, thread count, queries executed, slow query counter, and live process list.
@@ -73,12 +75,12 @@ Zero Electron. Zero Node.js. Zero web runtime overhead. Just pure native speed a
 
 | Component | Technology | Description |
 |---|---|---|
-| **GUI Framework** | [Slint 1.18](https://slint.dev) | Hardware-accelerated native UI declarative engine |
+| **GUI Framework** | [Slint 1.19](https://slint.dev) | Hardware-accelerated native UI declarative engine |
 | **Language** | Rust (2021 edition) | High safety, low memory overhead, zero runtime GC |
 | **Async Runtime** | Tokio | Multi-threaded async runtime |
-| **Database Engine** | SQLx (MySQL) | Native non-blocking async SQL connection pool |
-| **Credential Store** | keyring-rs | Secret storage via system keychain (SecretService / Keychain) |
-| **File Dialogs** | rfd | Native OS file picker dialogs |
+| **Database Engine** | SQLx 0.9 (MySQL) | Native non-blocking async SQL connection pool with `AssertSqlSafe` |
+| **Credential Store** | keyring 4 | Secret storage via system keychain (SecretService / Keychain / Credential Manager) |
+| **File Dialogs** | rfd 0.18 | Native OS file picker dialogs |
 
 ### Directory Layout
 ```text

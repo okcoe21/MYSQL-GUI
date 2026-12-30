@@ -4,8 +4,10 @@ use crate::db::sanitize::{sanitize_identifier, validate_column_length};
 use crate::db::models::{ColumnDefInput, TableColumnInfo};
 
 pub async fn list_tables(state: &AppState, db: &str) -> Result<Vec<String>, String> {
-    let mut conn = state.get_connection(Some(db)).await?;
-    let rows = sqlx::query("SHOW TABLES")
+    let mut conn = state.get_connection(None).await?;
+    let sanitized_db = sanitize_identifier(db)?;
+    let query = format!("SHOW TABLES FROM {}", sanitized_db);
+    let rows = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
         .fetch_all(&mut *conn)
         .await
         .map_err(|e| e.to_string())?;

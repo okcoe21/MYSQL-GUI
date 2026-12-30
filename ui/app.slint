@@ -216,6 +216,8 @@ export component AppWindow inherits Window {
     // ER Diagram
     in-out property <[DiagramTableItem]> diagram-tables: [];
     in-out property <[RelationItem]> diagram-relations: [];
+    in-out property <float> diagram-canvas-width: 900.0;
+    in-out property <float> diagram-canvas-height: 600.0;
 
     // Callbacks from UI to Rust
     callback request-login(string, string, string, string, bool);
@@ -356,6 +358,7 @@ export component AppWindow inherits Window {
                 spacing: 0px;
 
                 top_bar := TopBar {
+                    z: 100;
                     vertical-stretch: 0;
                     server-name: root.server-name;
                     selected-db: root.selected-db;
@@ -803,6 +806,8 @@ export component AppWindow inherits Window {
                         db-name: root.selected-db;
                         tables: root.diagram-tables;
                         relations: root.diagram-relations;
+                        canvas-width: root.diagram-canvas-width;
+                        canvas-height: root.diagram-canvas-height;
                         refresh => { root.select-diagram(root.selected-db); }
                         select-table(tbl) => { root.select-table(root.selected-db, tbl); }
                     }

@@ -168,6 +168,7 @@ pub fn format_csv_row(cells: &[String]) -> String {
 }
 
 /// Restores the original value of a cell if it was neutralized during CSV export.
+#[cfg(test)]
 pub fn strip_formula_prefix(val: &str) -> &str {
     if (val.starts_with("'=") || val.starts_with("'+") || val.starts_with("'-") || val.starts_with("'@"))
         && val.len() > 1

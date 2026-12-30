@@ -7,132 +7,249 @@ export struct RelationItem {
     column_name: string,
     ref_table: string,
     ref_column: string,
+    path_commands: string,
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
 }
 
 export struct DiagramTableItem {
     name: string,
     columns: [string],
+    fk_columns: [string],
+    x: float,
+    y: float,
+    w: float,
+    h: float,
 }
 
 export component DiagramViewView inherits Rectangle {
     in-out property <string> db-name: "";
     in-out property <[DiagramTableItem]> tables: [];
     in-out property <[RelationItem]> relations: [];
+    in-out property <float> canvas-width: 900.0;
+    in-out property <float> canvas-height: 600.0;
+    in-out property <bool> show-fk-list: false;
 
     callback refresh();
     callback select-table(string);
 
     background: Theme.bg-base;
 
-    Flickable {
-        width: 100%;
-        height: 100%;
-        content-height: content.preferred-height;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 12px;
 
-        content := VerticalLayout {
-            padding: 20px;
-            spacing: 16px;
+        // Header bar
+        HorizontalLayout {
+            alignment: space-between;
 
-            HorizontalLayout {
-                alignment: space-between;
-
-                VerticalLayout {
-                    spacing: 4px;
-                    Text {
-                        text: "ER SCHEMA DIAGRAM: " + root.db-name;
-                        color: Theme.accent;
-                        font-size: Theme.font-lg;
-                        font-weight: 700;
-                        font-family: Theme.font-mono;
-                    }
-                    Text {
-                        text: "Entity relationships and foreign key references";
-                        color: Theme.text-muted;
-                        font-size: Theme.font-xs;
-                        font-family: Theme.font-mono;
-                    }
-                }
-
-                SecondaryButton {
-                    text: "↻ Refresh Diagram";
-                    clicked => { root.refresh(); }
-                }
-            }
-
-            // Relations List
-            if root.relations.length > 0 : PanelCard {
-                VerticalLayout {
-                    padding: 16px;
-                    spacing: 8px;
-
-                    Text {
-                        text: "FOREIGN KEY CONSTRAINTS (" + root.relations.length + ")";
-                        color: Theme.accent;
-                        font-size: Theme.font-xs;
-                        font-weight: 700;
-                        font-family: Theme.font-mono;
-                    }
-
-                    for rel in root.relations: HorizontalLayout {
-                        spacing: 8px;
-                        Text {
-                            text: "🔗 " + rel.table_name + "." + rel.column_name + " ➔ " + rel.ref_table + "." + rel.ref_column;
-                            color: Theme.foreground;
-                            font-size: Theme.font-xs;
-                            font-family: Theme.font-mono;
-                        }
-                    }
-                }
-            }
-
-            // Table Nodes Grid
             VerticalLayout {
-                spacing: 12px;
-
+                spacing: 2px;
                 Text {
-                    text: "DATABASE TABLES (" + root.tables.length + ")";
-                    color: Theme.text-muted;
-                    font-size: Theme.font-xs;
+                    text: "ER SCHEMA DIAGRAM: " + root.db-name;
+                    color: Theme.accent;
+                    font-size: Theme.font-lg;
                     font-weight: 700;
                     font-family: Theme.font-mono;
                 }
+                Text {
+                    text: root.tables.length + " tables, " + root.relations.length + " foreign keys";
+                    color: Theme.text-muted;
+                    font-size: Theme.font-xs;
+                    font-family: Theme.font-mono;
+                }
+            }
 
-                for tbl in root.tables: PanelCard {
-                    VerticalLayout {
-                        padding: 14px;
-                        spacing: 8px;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
 
-                        HorizontalLayout {
-                            alignment: space-between;
-                            Text {
-                                text: "📋 " + tbl.name;
-                                color: Theme.accent;
-                                font-size: Theme.font-sm;
-                                font-weight: 700;
-                                font-family: Theme.font-mono;
+                SecondaryButton {
+                    text: root.show-fk-list ? "Hide FK List" : "Show FK List (" + root.relations.length + ")";
+                    enabled: root.relations.length > 0;
+                    clicked => { root.show-fk-list = !root.show-fk-list; }
+                }
+
+                SecondaryButton {
+                    text: "Refresh Diagram";
+                    clicked => { root.refresh(); }
+                }
+            }
+        }
+
+        // Optional compact FK list panel
+        if root.show-fk-list && root.relations.length > 0 : PanelCard {
+            height: 140px;
+            Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: fk_list.preferred-height;
+
+                fk_list := VerticalLayout {
+                    width: parent.width;
+                    padding: 12px;
+                    spacing: 4px;
+
+                    for rel in root.relations: Text {
+                        text: rel.table_name + "." + rel.column_name + " -> " + rel.ref_table + "." + rel.ref_column;
+                        color: Theme.foreground;
+                        font-size: Theme.font-xs;
+                        font-family: Theme.font-mono;
+                    }
+                }
+            }
+        }
+
+        // Visual ER Canvas (2D scrollable)
+        Rectangle {
+            vertical-stretch: 1;
+            background: Theme.bg-panel;
+            border-color: Theme.border;
+            border-width: 1px;
+            border-radius: Theme.radius;
+            clip: true;
+
+            if root.tables.length == 0 : Text {
+                text: "No tables found in " + root.db-name + ". Click Refresh Diagram to load.";
+                color: Theme.text-muted;
+                font-size: Theme.font-sm;
+                font-family: Theme.font-mono;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if root.tables.length > 0 : Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: Math.max(self.width, root.canvas-width * 1px);
+                content-height: Math.max(self.height, root.canvas-height * 1px);
+
+                canvas := Rectangle {
+                    width: Math.max(parent.width, root.canvas-width * 1px);
+                    height: Math.max(parent.height, root.canvas-height * 1px);
+                    background: Theme.bg-base;
+
+                    // Layer 1: Relationship connector paths
+                    for rel in root.relations: Path {
+                        x: 0px;
+                        y: 0px;
+                        width: canvas.width;
+                        height: canvas.height;
+                        viewbox-x: 0;
+                        viewbox-y: 0;
+                        viewbox-width: canvas.width / 1px;
+                        viewbox-height: canvas.height / 1px;
+                        commands: rel.path_commands;
+                        stroke: Theme.accent;
+                        stroke-width: 1.5px;
+                        fill: transparent;
+                    }
+
+                    // Layer 2: Endpoint dots
+                    for rel in root.relations: Rectangle {
+                        x: (rel.x1 - 3.5) * 1px;
+                        y: (rel.y1 - 3.5) * 1px;
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: Theme.accent;
+                    }
+                    for rel in root.relations: Rectangle {
+                        x: (rel.x2 - 3.5) * 1px;
+                        y: (rel.y2 - 3.5) * 1px;
+                        width: 7px;
+                        height: 7px;
+                        border-radius: 3.5px;
+                        background: Theme.info;
+                    }
+
+                    // Layer 3: Table node cards
+                    for tbl in root.tables: Rectangle {
+                        x: tbl.x * 1px;
+                        y: tbl.y * 1px;
+                        width: tbl.w * 1px;
+                        height: tbl.h * 1px;
+                        background: Theme.bg-panel;
+                        border-color: header_touch.has-hover ? Theme.accent : Theme.border;
+                        border-width: 1px;
+                        border-radius: Theme.radius;
+                        clip: true;
+
+                        VerticalLayout {
+                            padding: 0px;
+                            spacing: 0px;
+
+                            // Table header
+                            Rectangle {
+                                height: 30px;
+                                background: header_touch.has-hover ? Theme.bg-active : Theme.bg-header;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    spacing: 6px;
+
+                                    Text {
+                                        horizontal-stretch: 1;
+                                        text: tbl.name;
+                                        color: Theme.accent;
+                                        font-size: Theme.font-xs;
+                                        font-weight: 700;
+                                        font-family: Theme.font-mono;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+
+                                    Text {
+                                        text: "Open";
+                                        color: header_touch.has-hover ? Theme.foreground : Theme.text-subtle;
+                                        font-size: 10px;
+                                        font-family: Theme.font-mono;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                header_touch := TouchArea {
+                                    mouse-cursor: pointer;
+                                    clicked => { root.select-table(tbl.name); }
+                                }
                             }
 
-                            SecondaryButton {
-                                text: "Open Table";
-                                custom-font-size: Theme.font-xs;
-                                height: 24px;
-                                clicked => { root.select-table(tbl.name); }
+                            // Divider
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.border;
                             }
-                        }
 
-                        if tbl.columns.length > 0 : VerticalLayout {
-                            spacing: 2px;
-                            for col in tbl.columns: Text {
-                                text: "  • " + col;
-                                color: Theme.text-muted;
-                                font-size: Theme.font-xs;
-                                font-family: Theme.font-mono;
+                            // Columns
+                            VerticalLayout {
+                                padding-top: 4px;
+                                padding-bottom: 4px;
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 0px;
+
+                                for col in tbl.columns: Rectangle {
+                                    height: 18px;
+                                    Text {
+                                        width: parent.width;
+                                        height: 18px;
+                                        text: col;
+                                        color: Theme.foreground;
+                                        font-size: 11px;
+                                        font-family: Theme.font-mono;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        Rectangle { }
     }
 }

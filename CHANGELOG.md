@@ -4,6 +4,33 @@ All notable changes to MySQL GUI are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 Versioning follows [Semantic Versioning](https://semver.org/).
 
+## [3.2.0] — 2026-12-30
+
+### Added
+- **Saved Connection Profiles (SEC-10):** Added `ProfileManager` (`src/db/profiles.rs`) and Saved Profiles UI in `ui/views/login.slint`. Metadata is written atomically to `profiles.json` (`0600` on Unix) without passwords; passwords are stored exclusively in the OS keyring (`keyring 4`).
+- **Visual ER Schema Diagram:** Rebuilt `ui/views/diagram_view.slint` into a 2D-scrollable visual canvas with positioned clickable table cards, cubic Bezier foreign-key connector `Path`s, endpoint dots, collapsible FK constraints list, and auto-load on tab navigation.
+
+### Fixed & Hardened
+- **DDL Injection (`col_type`):** Added `validate_column_type()` whitelist in `src/db/table.rs` and wired it into `on_submit_create_table`.
+- **UTF-8 Panic & CSV Integrity:** Fixed raw byte-index truncation panic in `import_sql_content` and stopped unconditional `strip_formula_prefix` stripping on CSV import.
+- **Mutation Snapshot Isolation:** Snapshotted `db` and `columns_info` across delete/edit/insert modals and validated target database as well as table.
+- **SQL Routing & Safeguards:** Stripped leading comments and added `WITH` CTE support in `execute_query`; hardened `is_destructive` to inspect all statements and ignore quoted `WHERE` keywords; rejected port `0` in login.
+- **Unsigned Precision & Snapshot Exports:** Added `BindValue::UInt(u64)`, preserved `u64` in SQL dump exports, decoded `TABLE_ROWS`/`DATA_LENGTH` as `u64` first in `get_database_stats`, and wrapped streaming exports in `START TRANSACTION WITH CONSISTENT SNAPSHOT`.
+- **Secret Redaction & History Hygiene:** Extended `redact_secrets()` for MySQL 8 `IDENTIFIED WITH <plugin> BY`, `SET PASSWORD ... =`, and `OLD_PASSWORD(...)`; switched `history.json` writes to atomic temp-file + `0600` rename.
+- **UI & Packaging Fixes:**
+  - Fixed `TopBar` SSL tooltip rendering beneath workspace (`z: 100`).
+  - Fixed login field labels overlapping inputs (`spacing: -10px` -> `6px`).
+  - Rebuilt table browser grid with pixel-locked `x`/`width` coordinates in a 2D-scrollable `Flickable`.
+  - Fixed sidebar DB expansion to flip immediately, load tables concurrently with `get_objects`, use explicit `SHOW TABLES FROM \`db\``, and match updates by database name instead of list index.
+  - Wired UI error banners/dialogs for failed DB/table/row/mock mutations.
+  - Fixed `AppRun` `LD_LIBRARY_PATH` trailing colon and required `APPIMAGETOOL_SHA256` verification in `build-appimage.sh`.
+
+### Dependencies
+- Removed `rand` (replaced mock-data RNG with zero-dep `xorshift64` helper).
+- Upgraded `slint` / `slint-build` to `1.19.1`, `sqlx` to `0.9.1`, `keyring` to `4.2.0`, `rfd` to `0.18.0`, `dirs` to `7.0.0`, and refreshed `tokio`, `serde`, `serde_json`, `chrono`, and `openssl`.
+
+---
+
 ## [3.1.0] — 2026-10-03
 
 ### Added

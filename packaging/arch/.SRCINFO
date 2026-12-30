@@ -1,6 +1,6 @@
 pkgbase = mysql-gui-bin
 	pkgdesc = High-performance native MySQL & MariaDB desktop client built with Rust and Slint (Binary release)
-	pkgver = 3.1.0
+	pkgver = 3.2.0
 	pkgrel = 1
 	url = https://github.com/okcoe21/MYSQL-GUI
 	arch = x86_64
@@ -12,7 +12,7 @@ pkgbase = mysql-gui-bin
 	depends = openssl
 	provides = mysql-gui
 	conflicts = mysql-gui
-	source_x86_64 = https://github.com/okcoe21/MYSQL-GUI/releases/download/v3.1.0/mysql-gui-linux-x86_64.tar.gz
+	source_x86_64 = https://github.com/okcoe21/MYSQL-GUI/releases/download/v3.2.0/mysql-gui-linux-x86_64.tar.gz
 	source_x86_64 = mysql-gui.desktop
 	source_x86_64 = mysql-gui.png
 	sha256sums_x86_64 = bad4e8dfc294e7f1c07a396ca44be85baf69a8d94dfd4f4ef51b99a2fcdfdc2a
