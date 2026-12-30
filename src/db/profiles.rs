@@ -130,7 +130,7 @@ impl ProfileManager {
                 .set_password(password)
                 .map_err(|e| format!("Failed to store password in OS keyring: {}", e))?;
         } else if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, &id) {
-            let _ = entry.delete_password();
+            let _ = entry.delete_credential();
         }
 
         let mut profiles = self.load();
@@ -158,7 +158,7 @@ impl ProfileManager {
         profiles.retain(|p| p.id != id);
         self.save_metadata(&profiles)?;
         if let Ok(entry) = keyring::Entry::new(KEYRING_SERVICE, id) {
-            let _ = entry.delete_password();
+            let _ = entry.delete_credential();
         }
         Ok(())
     }

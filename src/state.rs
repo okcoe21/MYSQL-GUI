@@ -45,7 +45,7 @@ impl AppState {
         if let Some(db_name) = db {
             let sanitized = sanitize_identifier(db_name)?;
             let use_query = format!("USE {}", sanitized);
-            conn.execute(use_query.as_str()).await.map_err(|e| e.to_string())?;
+            conn.execute(sqlx::AssertSqlSafe(use_query.as_str())).await.map_err(|e| e.to_string())?;
         }
         Ok(conn)
     }

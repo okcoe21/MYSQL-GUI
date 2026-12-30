@@ -69,7 +69,7 @@ pub async fn create_table(
     }
     
     let query = format!("CREATE TABLE {} ({})", sanitized_table, col_defs.join(", "));
-    conn.execute(query.as_str()).await.map_err(|e| e.to_string())?;
+    conn.execute(sqlx::AssertSqlSafe(query.as_str())).await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -77,7 +77,7 @@ pub async fn drop_table(state: &AppState, db: &str, name: &str) -> Result<bool, 
     let mut conn = state.get_connection(Some(db)).await?;
     let sanitized_table = sanitize_identifier(name)?;
     let query = format!("DROP TABLE {}", sanitized_table);
-    conn.execute(query.as_str()).await.map_err(|e| e.to_string())?;
+    conn.execute(sqlx::AssertSqlSafe(query.as_str())).await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -85,7 +85,7 @@ pub async fn truncate_table(state: &AppState, db: &str, name: &str) -> Result<bo
     let mut conn = state.get_connection(Some(db)).await?;
     let sanitized_table = sanitize_identifier(name)?;
     let query = format!("TRUNCATE TABLE {}", sanitized_table);
-    conn.execute(query.as_str()).await.map_err(|e| e.to_string())?;
+    conn.execute(sqlx::AssertSqlSafe(query.as_str())).await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -93,7 +93,7 @@ pub async fn get_structure(state: &AppState, db: &str, table: &str) -> Result<Ve
     let mut conn = state.get_connection(Some(db)).await?;
     let sanitized_table = sanitize_identifier(table)?;
     let query = format!("DESCRIBE {}", sanitized_table);
-    let rows = sqlx::query(&query)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(&*query))
         .fetch_all(&mut *conn)
         .await
         .map_err(|e| e.to_string())?;

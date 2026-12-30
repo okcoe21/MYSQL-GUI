@@ -157,7 +157,7 @@ pub async fn execute_query(
         || sql_upper.starts_with("DESCRIBE")
         || sql_upper.starts_with("EXPLAIN")
     {
-        let rows = tokio::time::timeout(DEFAULT_QUERY_TIMEOUT, sqlx::query(sql).fetch_all(&mut *conn))
+        let rows = tokio::time::timeout(DEFAULT_QUERY_TIMEOUT, sqlx::query(sqlx::AssertSqlSafe(sql)).fetch_all(&mut *conn))
             .await
             .map_err(|_| format!("Query execution timed out after {} seconds.", DEFAULT_QUERY_TIMEOUT.as_secs()))?
             .map_err(|e| e.to_string())?;
@@ -180,7 +180,7 @@ pub async fn execute_query(
             execution_time_ms: elapsed,
         })
     } else {
-        let result = tokio::time::timeout(DEFAULT_QUERY_TIMEOUT, conn.execute(sql))
+        let result = tokio::time::timeout(DEFAULT_QUERY_TIMEOUT, conn.execute(sqlx::AssertSqlSafe(sql)))
             .await
             .map_err(|_| format!("Query execution timed out after {} seconds.", DEFAULT_QUERY_TIMEOUT.as_secs()))?
             .map_err(|e| e.to_string())?;

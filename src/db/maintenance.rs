@@ -116,7 +116,7 @@ pub async fn generate_mock_data(
             placeholders.join(", ")
         );
         
-        let mut query = sqlx::query(&sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(sql.as_str()));
         for val in values {
             query = query.bind(val);
         }
@@ -291,7 +291,7 @@ pub async fn export_database_stream(
     let mut writer = tokio::io::BufWriter::new(file);
 
     let show_tables_query = format!("SHOW TABLES FROM {}", sanitized_db);
-    let table_rows = sqlx::query(&show_tables_query)
+    let table_rows = sqlx::query(sqlx::AssertSqlSafe(show_tables_query.as_str()))
         .fetch_all(&mut *conn)
         .await
         .map_err(|e| format!("Failed to fetch tables: {}", e))?;
@@ -318,7 +318,7 @@ pub async fn export_database_stream(
 
             if include_structure {
                 let show_create_query = format!("SHOW CREATE TABLE {}.{}", sanitized_db, sanitized_table);
-                if let Ok(create_res) = sqlx::query(&show_create_query).fetch_one(&mut *conn).await {
+                if let Ok(create_res) = sqlx::query(sqlx::AssertSqlSafe(show_create_query.as_str())).fetch_one(&mut *conn).await {
                     let create_sql: String = create_res.try_get("Create Table").unwrap_or_default();
                     let ddl = format!("DROP TABLE IF EXISTS {};\n{};\n\n", sanitized_table, create_sql);
                     writer.write_all(ddl.as_bytes()).await.map_err(|e| e.to_string())?;
@@ -334,7 +334,7 @@ pub async fn export_database_stream(
                         "SELECT * FROM {}.{} LIMIT {} OFFSET {}",
                         sanitized_db, sanitized_table, chunk_size, offset
                     );
-                    let rows = sqlx::query(&select_query)
+                    let rows = sqlx::query(sqlx::AssertSqlSafe(select_query.as_str()))
                         .fetch_all(&mut *conn)
                         .await
                         .map_err(|e| e.to_string())?;
@@ -417,7 +417,7 @@ pub async fn export_database_stream(
                         "SELECT * FROM {}.{} LIMIT {} OFFSET {}",
                         sanitized_db, sanitized_table, chunk_size, offset
                     );
-                    let rows = sqlx::query(&select_query)
+                    let rows = sqlx::query(sqlx::AssertSqlSafe(select_query.as_str()))
                         .fetch_all(&mut *conn)
                         .await
                         .map_err(|e| e.to_string())?;
@@ -491,7 +491,7 @@ pub async fn export_database(
 ) -> Result<String, String> {
     let mut conn = state.get_connection(None).await?;
     let show_tables_query = format!("SHOW TABLES FROM {}", sanitize_identifier(db)?);
-    let table_rows = sqlx::query(&show_tables_query)
+    let table_rows = sqlx::query(sqlx::AssertSqlSafe(show_tables_query.as_str()))
         .fetch_all(&mut *conn)
         .await
         .map_err(|e| e.to_string())?;
@@ -505,7 +505,7 @@ pub async fn export_database(
             
             if include_structure {
                 let show_create_query = format!("SHOW CREATE TABLE {}.{}", sanitize_identifier(db)?, sanitized_table);
-                let create_res = sqlx::query(&show_create_query)
+                let create_res = sqlx::query(sqlx::AssertSqlSafe(show_create_query.as_str()))
                     .fetch_one(&mut *conn)
                     .await
                     .map_err(|e| e.to_string())?;
@@ -515,7 +515,7 @@ pub async fn export_database(
             
             if include_data {
                 let select_all_query = format!("SELECT * FROM {}.{}", sanitize_identifier(db)?, sanitized_table);
-                let rows = sqlx::query(&select_all_query)
+                let rows = sqlx::query(sqlx::AssertSqlSafe(select_all_query.as_str()))
                     .fetch_all(&mut *conn)
                     .await
                     .map_err(|e| e.to_string())?;
@@ -563,7 +563,7 @@ pub async fn export_database(
         for table in table_names {
             if include_data {
                 let select_all_query = format!("SELECT * FROM {}.{}", sanitize_identifier(db)?, sanitize_identifier(&table)?);
-                let rows = sqlx::query(&select_all_query)
+                let rows = sqlx::query(sqlx::AssertSqlSafe(select_all_query.as_str()))
                     .fetch_all(&mut *conn)
                     .await
                     .map_err(|e| e.to_string())?;
@@ -579,7 +579,7 @@ pub async fn export_database(
         for table in table_names {
             if include_data {
                 let select_all_query = format!("SELECT * FROM {}.{}", sanitize_identifier(db)?, sanitize_identifier(&table)?);
-                let rows = sqlx::query(&select_all_query)
+                let rows = sqlx::query(sqlx::AssertSqlSafe(select_all_query.as_str()))
                     .fetch_all(&mut *conn)
                     .await
                     .map_err(|e| e.to_string())?;
@@ -650,7 +650,7 @@ pub async fn import_sql_content(
     let mut errors = Vec::new();
 
     for stmt in &statements {
-        match conn.execute(stmt.as_str()).await {
+        match conn.execute(sqlx::AssertSqlSafe(stmt.as_str())).await {
             Ok(_) => success_count += 1,
             Err(e) => {
                 let trunc = if stmt.chars().count() > 100 {
@@ -776,7 +776,7 @@ pub async fn import_csv_content(
             ));
         }
 
-        let mut query = sqlx::query(&insert_sql);
+        let mut query = sqlx::query(sqlx::AssertSqlSafe(insert_sql.as_str()));
         for cell in row {
             query = query.bind(cell.as_str());
         }

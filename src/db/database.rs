@@ -21,7 +21,7 @@ pub async fn create_database(state: &AppState, name: &str) -> Result<bool, Strin
     let mut conn = state.get_connection(None).await?;
     let sanitized = sanitize_identifier(name)?;
     let query = format!("CREATE DATABASE {}", sanitized);
-    conn.execute(query.as_str()).await.map_err(|e| e.to_string())?;
+    conn.execute(sqlx::AssertSqlSafe(query.as_str())).await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 
@@ -29,7 +29,7 @@ pub async fn drop_database(state: &AppState, name: &str) -> Result<bool, String>
     let mut conn = state.get_connection(None).await?;
     let sanitized = sanitize_identifier(name)?;
     let query = format!("DROP DATABASE {}", sanitized);
-    conn.execute(query.as_str()).await.map_err(|e| e.to_string())?;
+    conn.execute(sqlx::AssertSqlSafe(query.as_str())).await.map_err(|e| e.to_string())?;
     Ok(true)
 }
 

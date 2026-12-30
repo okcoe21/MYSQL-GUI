@@ -385,7 +385,7 @@ pub async fn get_data(
     
     query += " LIMIT ? OFFSET ?";
     
-    let rows = sqlx::query(&query)
+    let rows = sqlx::query(sqlx::AssertSqlSafe(query.as_str()))
         .bind(limit)
         .bind(offset)
         .fetch_all(&mut *conn)
@@ -399,7 +399,7 @@ pub async fn get_data(
     } else {
         // Fallback: fetch columns via DESCRIBE if no rows exist
         let desc_query = format!("DESCRIBE {}", sanitized_table);
-        if let Ok(desc_rows) = sqlx::query(&desc_query).fetch_all(&mut *conn).await {
+        if let Ok(desc_rows) = sqlx::query(sqlx::AssertSqlSafe(desc_query.as_str())).fetch_all(&mut *conn).await {
             desc_rows.iter().map(|r| r.try_get::<String, _>("Field").unwrap_or_default()).collect()
         } else {
             Vec::new()
@@ -407,7 +407,7 @@ pub async fn get_data(
     };
     
     let count_query = format!("SELECT COUNT(*) as total FROM {}", sanitized_table);
-    let count_row = sqlx::query(&count_query)
+    let count_row = sqlx::query(sqlx::AssertSqlSafe(count_query.as_str()))
         .fetch_one(&mut *conn)
         .await
         .map_err(|e| e.to_string())?;
@@ -435,7 +435,7 @@ pub async fn insert_row(
     let prepared = build_insert_query(table, fields, columns_info)?;
     let mut conn = state.get_connection(Some(db)).await?;
 
-    let mut query = sqlx::query(&prepared.sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(prepared.sql.as_str()));
     for b in &prepared.bindings {
         query = bind_value(query, b);
     }
@@ -459,7 +459,7 @@ pub async fn update_row(
     let mut tx = conn.begin().await.map_err(|e| e.to_string())?;
 
     // 1. Lock and verify row exists
-    let mut select_q = sqlx::query(&prepared.select_sql);
+    let mut select_q = sqlx::query(sqlx::AssertSqlSafe(prepared.select_sql.as_str()));
     for b in &prepared.select_bindings {
         select_q = bind_value(select_q, b);
     }
@@ -473,7 +473,7 @@ pub async fn update_row(
     }
 
     // 2. Execute UPDATE
-    let mut update_q = sqlx::query(&prepared.sql);
+    let mut update_q = sqlx::query(sqlx::AssertSqlSafe(prepared.sql.as_str()));
     for b in &prepared.bindings {
         update_q = bind_value(update_q, b);
     }
@@ -499,7 +499,7 @@ pub async fn delete_row(
     let mut conn = state.get_connection(Some(db)).await?;
     let mut tx = conn.begin().await.map_err(|e| e.to_string())?;
 
-    let mut query = sqlx::query(&prepared.sql);
+    let mut query = sqlx::query(sqlx::AssertSqlSafe(prepared.sql.as_str()));
     for b in &prepared.bindings {
         query = bind_value(query, b);
     }
