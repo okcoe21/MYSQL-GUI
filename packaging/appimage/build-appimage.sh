@@ -14,6 +14,7 @@ if [ ! -f "${BINARY_PATH}" ]; then
 fi
 
 APPDIR="$(mktemp -d /tmp/mysql-gui-appdir.XXXXXX)"
+chmod 755 "${APPDIR}"
 cleanup() {
     rm -rf "${APPDIR}" "${DOWNLOADED_TOOL:-}"
 }
