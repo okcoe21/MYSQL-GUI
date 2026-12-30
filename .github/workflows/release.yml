@@ -12,6 +12,7 @@ jobs:
   release:
     name: Build & Release (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -56,6 +57,9 @@ jobs:
 
       - name: Package Linux AppImage
         if: runner.os == 'Linux'
+        env:
+          APPIMAGETOOL_URL: https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          APPIMAGETOOL_SHA256: e8c1169c4af66c3184d7ee110713d4be04befe671fa358e2c1591ee840553b03
         run: |
           ./packaging/appimage/build-appimage.sh target/release/${{ matrix.artifact_name }} mysql-gui-linux-x86_64.AppImage
 
