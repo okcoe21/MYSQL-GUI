@@ -345,9 +345,17 @@ impl AppController {
                 tokio::spawn(async move {
                     let res = database::create_database(&ctrl.state, &name).await;
                     let _ = weak.upgrade_in_event_loop(move |app| {
-                        if res.is_ok() {
-                            ctrl.refresh_databases(&app);
-                            ctrl.refresh_server_overview(&app);
+                        match res {
+                            Ok(_) => {
+                                ctrl.refresh_databases(&app);
+                                ctrl.refresh_server_overview(&app);
+                            }
+                            Err(e) => {
+                                eprintln!("[error] create_database failed: {}", e);
+                                app.set_dialog_title("CREATE DATABASE FAILED".into());
+                                app.set_dialog_message(e.into());
+                                app.set_dialog_open(true);
+                            }
                         }
                     });
                 });
@@ -422,29 +430,53 @@ impl AppController {
                 tokio::spawn(async move {
                     match action.as_str() {
                         "drop_db" => {
-                            let _ = database::drop_database(&ctrl.state, &target).await;
+                            let res = database::drop_database(&ctrl.state, &target).await;
                             let _ = weak.upgrade_in_event_loop(move |app| {
-                                ctrl.clear_pending_mutation_state(Some(&app));
-                                ctrl.refresh_databases(&app);
-                                ctrl.refresh_server_overview(&app);
+                                match res {
+                                    Ok(_) => {
+                                        ctrl.clear_pending_mutation_state(Some(&app));
+                                        ctrl.refresh_databases(&app);
+                                        ctrl.refresh_server_overview(&app);
+                                    }
+                                    Err(e) => {
+                                        eprintln!("[error] drop_database failed: {}", e);
+                                        app.set_dialog_title("DROP DATABASE FAILED".into());
+                                        app.set_dialog_message(e.into());
+                                        app.set_dialog_open(true);
+                                    }
+                                }
                             });
                         }
                         "drop_table" => {
                             let db = ctrl.current_db.lock().unwrap().clone();
-                            let _ = table::drop_table(&ctrl.state, &db, &target).await;
+                            let res = table::drop_table(&ctrl.state, &db, &target).await;
                             let _ = weak.upgrade_in_event_loop(move |app| {
-                                ctrl.clear_pending_mutation_state(Some(&app));
-                                ctrl.refresh_databases(&app);
-                                app.set_selected_table("".into());
-                                app.set_active_view("db_overview".into());
-                                ctrl.refresh_db_overview(&app);
+                                match res {
+                                    Ok(_) => {
+                                        ctrl.clear_pending_mutation_state(Some(&app));
+                                        ctrl.refresh_databases(&app);
+                                        app.set_selected_table("".into());
+                                        app.set_active_view("db_overview".into());
+                                        ctrl.refresh_db_overview(&app);
+                                    }
+                                    Err(e) => {
+                                        eprintln!("[error] drop_table failed: {}", e);
+                                        app.set_table_error_message(e.into());
+                                    }
+                                }
                             });
                         }
                         "truncate_table" => {
                             let db = ctrl.current_db.lock().unwrap().clone();
-                            let _ = table::truncate_table(&ctrl.state, &db, &target).await;
+                            let res = table::truncate_table(&ctrl.state, &db, &target).await;
                             let _ = weak.upgrade_in_event_loop(move |app| {
-                                ctrl.refresh_table_data(&app);
+                                match res {
+                                    Ok(_) => ctrl.refresh_table_data(&app),
+                                    Err(e) => {
+                                        eprintln!("[error] truncate_table failed: {}", e);
+                                        app.set_table_error_message(e.into());
+                                    }
+                                }
                             });
                         }
                         "delete_row" => {
@@ -1442,9 +1474,15 @@ impl AppController {
                     let cols = ctrl.current_table_columns.lock().unwrap().clone();
                     let res = data::insert_row(&ctrl.state, &db, &tbl, &insert_tuples, &cols).await;
                     let _ = weak.upgrade_in_event_loop(move |app| {
-                        if res.is_ok() {
-                            app.set_active_view("browse".into());
-                            ctrl.refresh_table_data(&app);
+                        match res {
+                            Ok(_) => {
+                                app.set_insert_error_message("".into());
+                                app.set_active_view("browse".into());
+                                ctrl.refresh_table_data(&app);
+                            }
+                            Err(e) => {
+                                app.set_insert_error_message(e.into());
+                            }
                         }
                     });
                 });
@@ -1479,10 +1517,18 @@ impl AppController {
                         bp_map.insert(c.column_name.to_string(), Value::String(c.generator_type.to_string()));
                     }
 
-                    let _ = maintenance::generate_mock_data(&ctrl.state, &db, &tbl, 50, &Value::Object(bp_map)).await;
+                    let res = maintenance::generate_mock_data(&ctrl.state, &db, &tbl, 50, &Value::Object(bp_map)).await;
                     let _ = weak.upgrade_in_event_loop(move |app| {
-                        app.set_active_view("browse".into());
-                        ctrl.refresh_table_data(&app);
+                        match res {
+                            Ok(_) => {
+                                app.set_mock_error_message("".into());
+                                app.set_active_view("browse".into());
+                                ctrl.refresh_table_data(&app);
+                            }
+                            Err(e) => {
+                                app.set_mock_error_message(e.into());
+                            }
+                        }
                     });
                 });
             });

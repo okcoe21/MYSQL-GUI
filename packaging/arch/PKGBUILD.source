@@ -12,6 +12,7 @@ provides=('mysql-gui')
 conflicts=('mysql-gui-bin')
 
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/okcoe21/MYSQL-GUI/archive/refs/tags/v${pkgver}.tar.gz")
+# Run `updpkgsums` after publishing the v${pkgver} release tag to pin the tarball SHA-256.
 sha256sums=('SKIP')
 
 prepare() {

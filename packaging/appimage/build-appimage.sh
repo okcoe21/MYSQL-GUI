@@ -15,7 +15,7 @@ fi
 
 APPDIR="$(mktemp -d /tmp/mysql-gui-appdir.XXXXXX)"
 cleanup() {
-    rm -rf "${APPDIR}"
+    rm -rf "${APPDIR}" "${DOWNLOADED_TOOL:-}"
 }
 trap cleanup EXIT
 
@@ -42,18 +42,24 @@ cp "${ROOT_DIR}/assets/icons/mysql-gui.png" "${APPDIR}/mysql-gui.png"
 cp "${ROOT_DIR}/assets/icons/mysql-gui.png" "${APPDIR}/.DirIcon"
 cp "${ROOT_DIR}/assets/icons/mysql-gui.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/mysql-gui.png"
 
-# Obtain appimagetool if not in PATH
+# Obtain appimagetool if not in PATH (require SHA-256 verification when downloading)
 APPIMAGETOOL=""
+DOWNLOADED_TOOL=""
 if command -v appimagetool >/dev/null 2>&1; then
     APPIMAGETOOL="appimagetool"
 else
-    CACHE_TOOL="/tmp/appimagetool-x86_64.AppImage"
-    if [ ! -f "${CACHE_TOOL}" ]; then
-        echo "--> Downloading appimagetool..."
-        curl -sLo "${CACHE_TOOL}" "https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage"
-        chmod +x "${CACHE_TOOL}"
+    if [ -z "${APPIMAGETOOL_SHA256:-}" ]; then
+        echo "Error: appimagetool not found in PATH."
+        echo "Install appimagetool locally, or set APPIMAGETOOL_SHA256 (and optionally APPIMAGETOOL_URL) to verify a downloaded copy."
+        exit 1
     fi
-    APPIMAGETOOL="${CACHE_TOOL}"
+    TOOL_URL="${APPIMAGETOOL_URL:-https://github.com/AppImage/AppImageKit/releases/download/continuous/appimagetool-x86_64.AppImage}"
+    DOWNLOADED_TOOL="$(mktemp "${TMPDIR:-/tmp}/appimagetool.XXXXXX.AppImage")"
+    echo "--> Downloading appimagetool from ${TOOL_URL}..."
+    curl -fsSLo "${DOWNLOADED_TOOL}" "${TOOL_URL}"
+    echo "${APPIMAGETOOL_SHA256}  ${DOWNLOADED_TOOL}" | sha256sum -c -
+    chmod +x "${DOWNLOADED_TOOL}"
+    APPIMAGETOOL="${DOWNLOADED_TOOL}"
 fi
 
 echo "--> Building AppImage to ${OUTPUT_PATH}..."
